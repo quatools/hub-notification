@@ -92,17 +92,23 @@ export function consentPage(p: {
   account: string
   sealed: string
 }): string {
+  // Sans caractères invisibles : ils peuvent retourner ou masquer le texte affiché.
+  const clientName = (p.clientName || '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 80) || 'Sans nom'
   const url = new URL(p.redirectUri)
   const destination = url.protocol === 'http:' ? `un programme sur cet ordinateur (${url.host})` : url.host
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Autoriser une application</title><style>${STYLE}</style></head><body><main class="card">
-<h1>Autoriser cette application ?</h1>
+<h1>Autoriser cette application&nbsp;?</h1>
 <dl><dt>L'accès sera envoyé à</dt><dd>${escapeHtml(destination)}</dd>
-<dt>Nom donné par l'application (non vérifié)</dt><dd>${escapeHtml((p.clientName || 'Sans nom').slice(0, 80))}</dd>
+<dt>Nom donné par l'application (non vérifié)</dt><dd>${escapeHtml(clientName)}</dd>
 <dt>Organisation</dt><dd>${escapeHtml(p.orgName)}</dd>
 <dt>Votre compte</dt><dd>${escapeHtml(p.account)}</dd></dl>
-<p>Elle pourra lire et modifier les canaux, les scénarios, les journaux et l'identité d'envoi de cette organisation.</p>
-<p class="note">Vous n'avez rien demandé, ou vous ne reconnaissez pas l'adresse ? Refusez.</p>
+<p>Pour cette organisation, elle pourra :</p>
+<ul><li>créer, modifier et supprimer les canaux et les workflows ;</li>
+<li>envoyer des messages et des e-mails, y compris à une adresse de son choix ;</li>
+<li>lire l'historique des envois, avec les destinataires et les contenus ;</li>
+<li>changer le nom d'expéditeur, l'adresse de réponse et le domaine d'envoi.</li></ul>
+<p class="note">Vous n'avez rien demandé, ou vous ne reconnaissez pas l'adresse&nbsp;? Refusez.</p>
 <form method="post" action="/api/oauth/authorize"><input type="hidden" name="consent" value="${escapeHtml(p.sealed)}">
 <button name="decision" value="refuser">Refuser</button><button class="ok" name="decision" value="autoriser">Autoriser</button></form>
 </main></body></html>`

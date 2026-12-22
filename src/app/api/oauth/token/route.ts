@@ -16,7 +16,7 @@ import {
   accessTokenTtlSeconds,
 } from '@/lib/oauth/jwt'
 import { isOrgAdmin } from '@/lib/auth/orgs'
-import { baseUrl } from '@/lib/oauth/base-url'
+import { baseUrl, mcpResource } from '@/lib/oauth/base-url'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -74,6 +74,10 @@ export async function POST(request: NextRequest) {
       if (consumed.client_id !== client_id || consumed.redirect_uri !== redirect_uri) {
         return err('invalid_grant', 'client_id ou redirect_uri non concordant')
       }
+      // Tables partagées avec le BAAS : n'échanger que les codes émis pour ce hub.
+      if (consumed.resource !== mcpResource(base, consumed.club_id)) {
+        return err('invalid_grant', 'Code émis pour un autre service')
+      }
       if (!verifyPkce(code_verifier, consumed.code_challenge)) {
         return err('invalid_grant', 'Vérification PKCE échouée')
       }
@@ -107,6 +111,9 @@ export async function POST(request: NextRequest) {
       }
       if (rt.client_id !== client_id) {
         return err('invalid_grant', 'client_id non concordant')
+      }
+      if (rt.resource !== mcpResource(base, rt.club_id)) {
+        return err('invalid_grant', 'Refresh token émis pour un autre service')
       }
       if (new Date(rt.expires_at).getTime() < Date.now()) {
         return err('invalid_grant', 'Refresh token expiré')

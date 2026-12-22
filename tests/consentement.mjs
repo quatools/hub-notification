@@ -18,7 +18,7 @@ for (const u of ['http://localhost.pirate.test/x', 'http://pirate.test/x', 'java
 for (const u of ['http://localhost:8080/cb', 'http://127.0.0.1:1234/cb', 'https://claude.ai/api/mcp/auth_callback'])
   ok(`adresse de retour admise : ${u}`, (await inscrire(u)).status === 201)
 
-const { client_id } = await (await inscrire(RET, '<img src=x onerror=alert(1)>')).json()
+const { client_id } = await (await inscrire(RET, '\u202e<img src=x onerror=alert(1)>')).json()
 const verifier = randomBytes(32).toString('hex')
 const lien = '/api/oauth/authorize?' + new URLSearchParams({
   response_type: 'code', client_id, redirect_uri: RET, state: 'etat&1', code_challenge_method: 'S256',
@@ -31,6 +31,8 @@ const html = await r.text()
 ok('lien ouvert par un admin : un écran, aucun renvoi', r.status === 200 && !r.headers.get('location'))
 ok('la destination est affichée', html.includes('tiers.exemple.test'))
 ok("le nom de l'application est neutralisé", !html.includes('<img') && html.includes('&#60;img'))
+ok('caractères invisibles retirés', !html.includes('\u202e'))
+ok('la suppression et les envois sont annoncés', html.includes('supprimer les canaux') && html.includes('envoyer des messages'))
 ok("le nom de l'organisation est neutralisé", !html.includes('<b>'))
 ok('écran interdit dans un cadre', r.headers.get('x-frame-options') === 'DENY' && r.headers.get('content-security-policy').includes("frame-ancestors 'none'"))
 ok('écran jamais en cache', r.headers.get('cache-control').includes('no-store'))
@@ -66,4 +68,13 @@ r = await fetch(`${B}/api/mcp/${ORG}`, { method: 'POST', headers: { authorizatio
 ok("après l'accord, les outils répondent", r.status === 200 && (await r.text()).includes('list_channels'))
 r = await json('/api/oauth/token', { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id })
 ok('le renouvellement marche toujours', r.status === 200)
+// Code émis pour un autre service sur les mêmes tables (FAUSSE_BASE : adresse de la fausse base locale)
+if (process.env.FAUSSE_BASE) {
+  const etranger = 'code-autre-service-' + randomBytes(4).toString('hex')
+  await fetch(process.env.FAUSSE_BASE + '/rest/v1/oauth_auth_codes', { method: 'POST', body: JSON.stringify({
+    code: etranger, client_id, redirect_uri: RET, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    user_id: 'u', club_id: ORG, resource: `https://autre.exemple.test/api/mcp/${ORG}`, expires_at: new Date(Date.now() + 60000).toISOString() }) })
+  r = await json('/api/oauth/token', { ...echange, code: etranger })
+  ok("code d'un autre service refusé", r.status === 400 && (await r.json()).error_description === 'Code émis pour un autre service')
+}
 console.log(`${n} contrôles réussis`)
