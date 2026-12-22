@@ -18,6 +18,7 @@ import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { randomToken } from '@/lib/oauth/jwt'
 import { getOrgsByIds, isOrgAdmin } from '@/lib/auth/orgs'
 import { baseUrl, mcpResource } from '@/lib/oauth/base-url'
+import { isSameSite } from '@/lib/same-origin'
 import {
   PAGE_HEADERS,
   consentPage,
@@ -139,17 +140,6 @@ export async function GET(request: NextRequest) {
     }),
     { headers: PAGE_HEADERS }
   )
-}
-
-/** Le formulaire doit venir de notre propre page. */
-function isSameSite(request: NextRequest): boolean {
-  const origin = request.headers.get('origin')
-  if (!origin) return false
-  try {
-    return new URL(origin).host === new URL(baseUrl(request)).host
-  } catch {
-    return false
-  }
 }
 
 export async function POST(request: NextRequest) {

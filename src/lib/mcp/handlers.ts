@@ -13,6 +13,7 @@ import { verifyDiscordUser } from '@/lib/dispatchers/discord-dm'
 import { getSenderIdentity } from '@/lib/notifications/sender'
 import { resolveDiscordUserId } from '@/lib/notifications/discord-recipient'
 import { resolveUserEmail } from '@/lib/notifications/email-recipient'
+import { forOrgView } from '@/lib/notifications/log-privacy'
 import { logExecution } from '@/lib/notifications/log-execution'
 import {
   createTemDomain,
@@ -542,7 +543,7 @@ export async function getLogs(orgId: string, args: Args): Promise<McpResult> {
   let query = supabase
     .schema('notifications')
     .from('workflow_executions')
-    .select('id, event_slug, status, error_message, sent_at, created_at, channels:channel_id (type, label)')
+    .select('id, event_slug, status, error_message, sent_at, created_at, channels:channel_id (type, label, org_id)')
     .eq('org_id', orgId)
     .order('created_at', { ascending: false })
     .limit(limit)
@@ -554,7 +555,7 @@ export async function getLogs(orgId: string, args: Args): Promise<McpResult> {
 
   const { data, error } = await query
   if (error) return fail(error.message)
-  return ok(data || [])
+  return ok((data || []).map(forOrgView))
 }
 
 // ---- Marque blanche ----

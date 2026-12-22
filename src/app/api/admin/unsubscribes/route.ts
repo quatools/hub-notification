@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminAuth } from '@/lib/auth/admin'
 import { createServiceClient } from '@/lib/supabase/server'
+import { resolveOrgApp } from '@/lib/auth/orgs'
 
 // GET /api/admin/unsubscribes?org_id=xxx
 // Détail des désabonnements de l'org : QUI a coupé QUELLE notif, et pourquoi.
@@ -38,11 +39,17 @@ export async function GET(request: NextRequest) {
     }
     const { data: idents } = await sb
       .from('recipient_identities')
-      .select('recipient_id, value')
-      .eq('kind', 'email')
+      .select('recipient_id, kind, app, value')
+      .in('kind', ['email', 'app'])
       .in('recipient_id', recipientIds)
-    for (const i of (idents as { recipient_id: string; value: string }[] | null) || []) {
-      if (!emailById.has(i.recipient_id)) emailById.set(i.recipient_id, i.value)
+    const rowsId = (idents as { recipient_id: string; kind: string; app: string | null; value: string }[] | null) || []
+    const orgApp = await resolveOrgApp(auth.org_id)
+    // Une adresse n'est montrée que si l'app de cette org l'a fournie. Anciennes
+    // lignes sans app : seulement si la fiche n'est connue que de cette app.
+    const otherApp = new Set(rowsId.filter((i) => i.kind === 'app' && i.app !== orgApp).map((i) => i.recipient_id))
+    for (const i of rowsId) {
+      if (i.kind !== 'email' || emailById.has(i.recipient_id)) continue
+      if (i.app === orgApp || (!i.app && !otherApp.has(i.recipient_id))) emailById.set(i.recipient_id, i.value)
     }
   }
 

@@ -7,6 +7,7 @@ import { renderTemplate } from '@/lib/notifications/templates'
 import { getSenderIdentity } from '@/lib/notifications/sender'
 import { resolveRecipient } from '@/lib/notifications/recipients'
 import { refusalsByEmail, refusalsOf } from '@/lib/notifications/refusals'
+import { PERSONAL_ERROR } from '@/lib/notifications/log-privacy'
 import { mintUnsubToken } from '@/lib/notifications/unsubscribe-token'
 import { getDispatcher } from '@/lib/dispatchers'
 import { baseUrl } from '@/lib/oauth/base-url'
@@ -203,6 +204,8 @@ export async function POST(request: NextRequest) {
     isMember: boolean
     /** Destinataire connu par son seul email : le refus suit l'adresse. */
     onlyEmail?: string
+    /** Livré sur un compte choisi par le membre : adresse jamais montrée à l'app. */
+    isPersonal?: boolean
     skipReason?: string
   }
 
@@ -241,6 +244,7 @@ export async function POST(request: NextRequest) {
                 userId: m.appUserId || m.recipientId,
                 dispatchConfig: pcConfig,
                 isMember: true,
+                isPersonal: true,
                 skipReason:
                   pc.type === 'email' && !pcConfig.email ? 'Canal perso email sans adresse' : undefined,
               })
@@ -335,9 +339,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Adresse de livraison résolue (pour l'historique membre : « envoyé à … »).
-    // Webhook = salon d'org → pas de compte perso.
+    // Webhook = salon d'org → pas de compte perso. Compte choisi par le membre :
+    // l'adresse n'est pas inscrite, le membre la retrouve via son canal.
     let destination: string | null = null
-    if (route.channel_type === 'email') destination = (job.dispatchConfig.email as string) || null
+    if (job.isPersonal) destination = null
+    else if (route.channel_type === 'email') destination = (job.dispatchConfig.email as string) || null
     else if (route.channel_type === 'discord_dm') destination = (job.dispatchConfig.discord_user_id as string) || null
 
     // Contenu rendu (pour l'aperçu « message exact reçu » dans l'historique).
@@ -422,7 +428,7 @@ export async function POST(request: NextRequest) {
       await execs()
         .update({
           status: result.success ? 'sent' : 'failed',
-          error_message: result.error || null,
+          error_message: result.error ? (job.isPersonal ? PERSONAL_ERROR : result.error) : null,
           sent_at: result.success ? new Date().toISOString() : null,
           attempts: 1,
         })
@@ -431,7 +437,9 @@ export async function POST(request: NextRequest) {
       await execs()
         .update({
           status: 'failed',
-          error_message: e instanceof Error ? e.message : 'Erreur dispatch inconnue',
+          error_message: job.isPersonal
+            ? PERSONAL_ERROR
+            : e instanceof Error ? e.message : 'Erreur dispatch inconnue',
           attempts: 1,
         })
         .eq('id', executionId)

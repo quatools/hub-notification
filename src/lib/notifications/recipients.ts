@@ -4,6 +4,11 @@ import { createServiceClient } from '@/lib/supabase/server'
  * Résolution du destinataire canonique (CDC v2).
  * Une "personne" du hub, ancrée sur auth.users quand elle s'est connectée,
  * sinon "flottante". L'email est un INDICE (jamais une clé de fusion).
+ *
+ * Cloisonnement : une app ne fait foi que pour SES identifiants. Un compte Discord
+ * ou un email qu'elle déclare reste une donnée de cette app (colonne `app`) et ne
+ * désigne jamais la fiche créée par une autre. Le lien entre apps passe par le
+ * compte hub : la même session réclame chaque identité (claimAppIdentity).
  */
 
 export interface RecipientDescriptor {
@@ -27,18 +32,18 @@ function schema() {
 /** Recipient portant une identité-clé (app|discord) donnée, sinon null. */
 async function findByKeyIdentity(
   kind: 'app' | 'discord' | 'email',
-  app: string | null,
+  app: string,
   value: string
 ): Promise<string | null> {
-  let q = schema()
+  const { data } = await schema()
     .from('recipient_identities')
     .select('recipient_id')
     .eq('kind', kind)
+    .eq('app', app)
     .eq('value', value)
     .eq('is_key', true)
     .limit(1)
-  q = app === null ? q.is('app', null) : q.eq('app', app)
-  const { data } = await q.maybeSingle()
+    .maybeSingle()
   return (data as { recipient_id?: string } | null)?.recipient_id ?? null
 }
 
@@ -72,7 +77,7 @@ async function resolveByEmail(app: string, email: string, name: string | null): 
 async function ensureIdentity(
   recipientId: string,
   kind: 'app' | 'discord' | 'email' | 'phone',
-  app: string | null,
+  app: string,
   value: string,
   isKey: boolean
 ): Promise<void> {
@@ -81,7 +86,9 @@ async function ensureIdentity(
     .select('id')
     .eq('recipient_id', recipientId)
     .eq('kind', kind)
+    .eq('app', app)
     .eq('value', value)
+    .limit(1)
     .maybeSingle()
   if (existing) return
 
@@ -96,8 +103,9 @@ async function ensureIdentity(
 
 /**
  * Résout (ou crée) le destinataire d'un descripteur.
- * Ordre de résolution : auth_user_id → app:appUserId → discordId → création flottante.
- * Les identités fournies sont rattachées (idempotent). L'email est posé en indice.
+ * Ordre de résolution : auth_user_id → app:appUserId → compte Discord déclaré par
+ * cette app (seulement sans appUserId) → création flottante.
+ * Les coordonnées fournies sont rattachées en indices de cette app.
  */
 export async function resolveRecipient(d: RecipientDescriptor): Promise<ResolvedRecipient> {
   const app = d.app?.toString().trim() || null
@@ -106,6 +114,8 @@ export async function resolveRecipient(d: RecipientDescriptor): Promise<Resolved
   const email = d.email?.toString().trim().toLowerCase() || null
   const authUserId = d.authUserId?.toString().trim() || null
   const name = d.name?.toString().trim() || null
+  // Sans identifiant de membre, le compte Discord sert de clé, dans cette app seulement.
+  const discordIsKey = !appUserId
 
   if (app && email && !appUserId && !discordId && !authUserId) return resolveByEmail(app, email, name)
 
@@ -113,7 +123,7 @@ export async function resolveRecipient(d: RecipientDescriptor): Promise<Resolved
   let created = false
 
   // 1. par auth_user_id (session hub)
-  if (!recipientId && authUserId) {
+  if (authUserId) {
     const { data } = await schema()
       .from('recipients')
       .select('id')
@@ -125,9 +135,9 @@ export async function resolveRecipient(d: RecipientDescriptor): Promise<Resolved
   if (!recipientId && app && appUserId) {
     recipientId = await findByKeyIdentity('app', app, appUserId)
   }
-  // 3. par identité discord (clé forte = pont login ↔ destinataire)
-  if (!recipientId && discordId) {
-    recipientId = await findByKeyIdentity('discord', null, discordId)
+  // 3. par compte Discord déclaré par la même app
+  if (!recipientId && app && discordId && discordIsKey) {
+    recipientId = await findByKeyIdentity('discord', app, discordId)
   }
 
   // 4. création flottante
@@ -143,31 +153,126 @@ export async function resolveRecipient(d: RecipientDescriptor): Promise<Resolved
     recipientId = (data as { id: string }).id
     created = true
   } else if (name) {
-    await schema().from('recipients').update({ display_name: name }).eq('id', recipientId)
+    // Une app ne renomme pas une fiche que son titulaire a réclamée.
+    await schema().from('recipients').update({ display_name: name }).eq('id', recipientId).is('auth_user_id', null)
   }
 
-  // Rattacher les identités fournies (idempotent). Email = indice (is_key=false).
-  if (app && appUserId) await ensureIdentity(recipientId, 'app', app, appUserId, true)
-  if (discordId) await ensureIdentity(recipientId, 'discord', null, discordId, true)
-  if (email) await ensureIdentity(recipientId, 'email', null, email, false)
+  if (app) {
+    if (appUserId) await ensureIdentity(recipientId, 'app', app, appUserId, true)
+    if (discordId) await ensureIdentity(recipientId, 'discord', app, discordId, discordIsKey)
+    if (email) await ensureIdentity(recipientId, 'email', app, email, false)
+  }
 
   return { recipientId, created }
+}
+
+/** L'identité d'app appartient déjà à un autre compte hub. */
+export class IdentityTakenError extends Error {
+  constructor() {
+    super('Identité déjà reliée à un autre compte')
+  }
+}
+
+/** À qui est reliée cette identité d'app, vue par ce compte hub ? */
+export async function appIdentityState(
+  authUserId: string,
+  app: string,
+  appUserId: string
+): Promise<'mine' | 'taken' | 'free'> {
+  const holder = await findByKeyIdentity('app', app, appUserId)
+  if (!holder) return 'free'
+  const { data } = await schema().from('recipients').select('auth_user_id').eq('id', holder).maybeSingle()
+  const owner = (data as { auth_user_id?: string | null } | null)?.auth_user_id
+  if (!owner) return 'free'
+  return owner === authUserId ? 'mine' : 'taken'
+}
+
+function check(step: string, error: { message: string } | null): void {
+  if (error) throw new Error(`rattachement (${step}) : ${error.message}`)
+}
+
+/**
+ * Déplace d'une fiche flottante vers une personne ce qui relève d'UNE app :
+ * historique et refus de ses événements, puis ses identités (en dernier : après
+ * un échec, relancer le rattachement reprend le travail). Ce qui vient d'une autre
+ * app reste sur la fiche d'origine, réclamable depuis cette autre app.
+ */
+async function moveAppData(fromId: string, toId: string, app: string): Promise<void> {
+  const sb = schema()
+  const { data: evs, error: evErr } = await sb.from('events').select('id, slug').eq('app', app)
+  check('événements', evErr)
+  const events = (evs as { id: string; slug: string }[] | null) || []
+
+  if (events.length > 0) {
+    const { error } = await sb
+      .from('workflow_executions')
+      .update({ recipient_id: toId })
+      .eq('recipient_id', fromId)
+      .in('event_slug', events.map((e) => e.slug))
+    check('historique', error)
+  }
+
+  const { data: outs, error: outErr } = await sb
+    .from('user_optouts')
+    .select('id, workflow_id')
+    .eq('recipient_id', fromId)
+  check('refus', outErr)
+  const optouts = (outs as { id: string; workflow_id: string }[] | null) || []
+  if (optouts.length > 0) {
+    const eventIds = new Set(events.map((e) => e.id))
+    const { data: wfs, error: wfErr } = await sb
+      .from('workflows')
+      .select('id, event_id')
+      .in('id', optouts.map((o) => o.workflow_id))
+    check('refus', wfErr)
+    const ofApp = new Set(
+      ((wfs as { id: string; event_id: string }[] | null) || []).filter((w) => eventIds.has(w.event_id)).map((w) => w.id)
+    )
+    for (const o of optouts) {
+      if (!ofApp.has(o.workflow_id)) continue
+      const { error } = await sb.from('user_optouts').update({ recipient_id: toId }).eq('id', o.id)
+      // 23505 = refus déjà posé par la personne : le doublon disparaît.
+      if ((error as { code?: string } | null)?.code === '23505') {
+        await sb.from('user_optouts').delete().eq('id', o.id)
+      } else check('refus', error)
+    }
+  }
+
+  const { error: idErr } = await sb
+    .from('recipient_identities')
+    .update({ recipient_id: toId })
+    .eq('recipient_id', fromId)
+    .eq('app', app)
+  check('identité', idErr)
+
+  // Fiche vide : plus aucune app, ni historique, ni refus → on la retire.
+  const leftovers = await Promise.all([
+    sb.from('recipient_identities').select('id').eq('recipient_id', fromId).eq('kind', 'app').limit(1),
+    sb.from('workflow_executions').select('id').eq('recipient_id', fromId).limit(1),
+    sb.from('user_optouts').select('id').eq('recipient_id', fromId).limit(1),
+  ])
+  if (leftovers.every((r) => !r.error && (r.data || []).length === 0)) {
+    await sb.from('recipients').delete().eq('id', fromId).is('auth_user_id', null)
+  }
 }
 
 /**
  * Rattache une identité d'app à la personne hub authentifiée (claim).
  * - garantit la personne ancrée sur auth.users (la crée au besoin, is_claimed) ;
- * - si une (ou des) fiche(s) flottante(s) portent déjà l'identité app/discord,
- *   elle(s) est/sont FUSIONNÉE(S) dans la personne (les notifs remontent) ;
- * - rattache les identités fournies.
+ * - reprend, de la fiche flottante qui porte cette identité, ce qui vient de l'app ;
+ * - refuse (IdentityTakenError) si l'identité est reliée à un autre compte.
+ * Le jeton ne prouve que `app:appUserId` : aucune autre coordonnée ne sert de clé.
  * Retourne le recipient_id canonique.
  */
 export async function claimAppIdentity(
   authUserId: string,
   name: string | null,
-  ident: { app: string; appUserId: string; email?: string | null; discordId?: string | null }
+  ident: { app: string; appUserId: string; email?: string | null }
 ): Promise<string> {
   const sb = schema()
+  if ((await appIdentityState(authUserId, ident.app, ident.appUserId)) === 'taken') {
+    throw new IdentityTakenError()
+  }
 
   // 1. Personne ancrée auth.users (créée si besoin)
   const { data: existing } = await sb
@@ -192,25 +297,16 @@ export async function claimAppIdentity(
       .eq('id', keepId)
   }
 
-  // 2. Fiches flottantes portant l'identité app / discord → à fusionner
-  const toMerge = new Set<string>()
-  const byApp = await findByKeyIdentity('app', ident.app, ident.appUserId)
-  if (byApp && byApp !== keepId) toMerge.add(byApp)
-  if (ident.discordId) {
-    const byDiscord = await findByKeyIdentity('discord', null, ident.discordId)
-    if (byDiscord && byDiscord !== keepId) toMerge.add(byDiscord)
-  }
-  for (const dropId of toMerge) {
-    const { error } = await createServiceClient()
-      .schema('notifications')
-      .rpc('merge_recipients', { keep_id: keepId, drop_id: dropId })
-    if (error) console.error('claimAppIdentity merge:', error)
-  }
+  // 2. Fiche flottante portant l'identité de l'app → reprendre ce qui vient de l'app
+  const holder = await findByKeyIdentity('app', ident.app, ident.appUserId)
+  if (holder && holder !== keepId) await moveAppData(holder, keepId, ident.app)
 
-  // 3. Rattacher les identités fournies à la personne canonique
+  // 3. Rattacher l'identité à la personne canonique (email = indice)
   await ensureIdentity(keepId, 'app', ident.app, ident.appUserId, true)
-  if (ident.discordId) await ensureIdentity(keepId, 'discord', null, ident.discordId, true)
-  if (ident.email) await ensureIdentity(keepId, 'email', null, ident.email.toLowerCase(), false)
+  if (ident.email) await ensureIdentity(keepId, 'email', ident.app, ident.email.toLowerCase(), false)
+
+  // Vérification finale : une course a pu donner l'identité à une autre fiche.
+  if ((await findByKeyIdentity('app', ident.app, ident.appUserId)) !== keepId) throw new IdentityTakenError()
 
   return keepId
 }

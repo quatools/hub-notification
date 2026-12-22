@@ -5,32 +5,45 @@
  *  1. Vérifie le token (signature clé de l'app + expiration) → preuve que l'app
  *     authentifiée vouche ce membre.
  *  2. Exige une session hub (OAuth Supabase) → confirme QUI réclame. Sinon login.
- *  3. claimAppIdentity : rattache l'identité + fusionne la fiche flottante.
+ *  3. Déjà rattaché : /preferences directement. Sinon, écran de confirmation.
+ *  4. POST « Relier » → claimAppIdentity : rattache l'identité et reprend ce que
+ *     la fiche flottante tient de cette app.
  */
 
 import { NextRequest, NextResponse } from 'next/server'
-import { verifyLinkToken } from '@/lib/notifications/link-token'
-import { claimAppIdentity } from '@/lib/notifications/recipients'
+import { MAX_LINK_TTL_SECONDS, verifyLinkToken } from '@/lib/notifications/link-token'
+import { IdentityTakenError, appIdentityState, claimAppIdentity } from '@/lib/notifications/recipients'
+import { appLabel } from '@/lib/notifications/apps'
 import { getAuthenticatedUser } from '@/lib/supabase/api-auth'
 import { baseUrl } from '@/lib/oauth/base-url'
+import { CONSENT_TTL_SECONDS } from '@/lib/oauth/consent'
+import { isSameSite } from '@/lib/same-origin'
+import {
+  cleanLabel, confirmPage, errorPage, isUsed, openRequest, releaseToken, sealRequest, takeToken, tokenId,
+} from '@/lib/confirm'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function htmlError(message: string, status = 400) {
-  const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Rattachement</title>
-  <style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#1f2937}
-  .card{border:1px solid #e5e7eb;border-radius:12px;padding:2rem;background:#fff}h1{font-size:1.25rem}</style></head>
-  <body><div class="card"><h1>⛔ Rattachement impossible</h1><p>${message}</p></div></body></html>`
-  return new NextResponse(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+const TITLE = 'Rattachement impossible'
+const TAKEN =
+  "Ce profil est déjà relié à un autre compte du hub. Connectez-vous avec ce compte pour gérer ces notifications, ou contactez l'application."
+const USED = 'Ce lien a déjà servi. Relancez depuis votre application.'
+
+interface LinkRequest {
+  jti: string
+  app: string
+  appUserId: string
+  email: string | null
+  name: string | null
 }
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get('token')
-  if (!token) return htmlError('Lien de rattachement incomplet (token manquant).')
+  if (!token) return errorPage(TITLE, 'Lien de rattachement incomplet (token manquant).')
 
   const payload = await verifyLinkToken(token)
-  if (!payload) return htmlError('Lien de rattachement invalide ou expiré. Relancez depuis votre application.')
+  if (!payload) return errorPage(TITLE, 'Lien de rattachement invalide ou expiré. Relancez depuis votre application.')
 
   const base = baseUrl(request)
 
@@ -43,17 +56,60 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(loginUrl)
   }
 
+  const state = await appIdentityState(user.id, payload.app, payload.app_user_id)
+  if (state === 'mine') return NextResponse.redirect(new URL('/preferences?linked=1', base))
+  if (state === 'taken') return errorPage(TITLE, TAKEN, 409)
+
+  const jti = tokenId(token)
+  if (isUsed(jti)) return errorPage(TITLE, USED)
+
+  const sealed = await sealRequest<LinkRequest>('link', user.id, {
+    jti,
+    app: payload.app,
+    appUserId: payload.app_user_id,
+    email: typeof payload.email === 'string' ? payload.email : null,
+    name: typeof payload.name === 'string' ? payload.name : null,
+  })
+  const profile = cleanLabel(payload.name || payload.email, payload.app_user_id.slice(0, 80))
+  return confirmPage({
+    title: 'Relier vos notifications ?',
+    facts: [
+      ["Application (nom qu'elle déclare)", await appLabel(payload.app)],
+      ['Votre profil dans cette application', profile],
+      ['Votre compte', user.email || user.id],
+    ],
+    effects: [
+      'les notifications de cette application rejoignent votre historique ;',
+      "ses messages suivent vos réglages et arrivent sur vos comptes de réception (l'application ne voit pas ces adresses).",
+    ],
+    action: '/api/link',
+    sealed,
+    confirmLabel: 'Relier',
+  })
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameSite(request)) return errorPage(TITLE, "Demande refusée : elle ne vient pas de l'écran de confirmation.", 403)
+  const form = await request.formData().catch(() => null)
+  const user = await getAuthenticatedUser()
+  if (!user) return errorPage(TITLE, 'Session terminée. Reconnectez-vous, puis relancez depuis votre application.', 401)
+
+  const req = await openRequest<LinkRequest>('link', user.id, form?.get('demande'))
+  if (!req) return errorPage(TITLE, 'Demande expirée ou invalide. Relancez depuis votre application.')
+
+  const base = baseUrl(request)
+  if (form?.get('decision') !== 'confirmer') return NextResponse.redirect(new URL('/preferences', base), 303)
+  if (!takeToken(req.jti, MAX_LINK_TTL_SECONDS + CONSENT_TTL_SECONDS)) return errorPage(TITLE, USED)
+
   try {
-    await claimAppIdentity(user.id, payload.name || null, {
-      app: payload.app,
-      appUserId: payload.app_user_id,
-      email: payload.email,
-      discordId: payload.discord_id,
-    })
+    await claimAppIdentity(user.id, req.name, { app: req.app, appUserId: req.appUserId, email: req.email })
   } catch (e) {
-    return htmlError(`Erreur lors du rattachement : ${e instanceof Error ? e.message : 'inconnue'}`, 500)
+    if (e instanceof IdentityTakenError) return errorPage(TITLE, TAKEN, 409)
+    releaseToken(req.jti)
+    console.error('[link]', e)
+    return errorPage(TITLE, 'Erreur lors du rattachement. Réessayez.', 500)
   }
 
   // Rattaché → espace préférences
-  return NextResponse.redirect(new URL('/preferences?linked=1', base))
+  return NextResponse.redirect(new URL('/preferences?linked=1', base), 303)
 }

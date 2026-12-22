@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminAuth } from '@/lib/auth/admin'
 import { createServiceClient } from '@/lib/supabase/server'
+import { forOrgView } from '@/lib/notifications/log-privacy'
 
 // GET /api/admin/logs?org_id=xxx&limit=50&offset=0&status=sent&event_slug=baas.payment.failed
 export async function GET(request: NextRequest) {
@@ -26,7 +27,8 @@ export async function GET(request: NextRequest) {
       *,
       channels:channel_id (
         type,
-        label
+        label,
+        org_id
       )
     `, { count: 'exact' })
     .eq('org_id', auth.org_id)
@@ -56,7 +58,7 @@ export async function GET(request: NextRequest) {
   }
 
   const logs = (data || []).map((l) => ({
-    ...l,
+    ...forOrgView(l),
     events: eventsBySlug.get(l.event_slug) || null,
   }))
 

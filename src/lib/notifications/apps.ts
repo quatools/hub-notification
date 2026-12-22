@@ -6,6 +6,8 @@
 import { createHash, randomBytes } from 'crypto'
 import { createServiceClient } from '@/lib/supabase/server'
 import { notifyOperator } from '@/lib/notifications/hub-self'
+import { isOperatorEmail } from '@/lib/auth/operator'
+import { cleanLabel } from '@/lib/confirm'
 
 const MAX_APPS_PER_USER = 5
 const SLUG_RE = /^[a-z][a-z0-9-]{1,38}$/
@@ -32,6 +34,29 @@ function reservedSlugs(): Set<string> {
   } catch {
     return new Set<string>()
   }
+}
+
+/** Nom d'app affichable, toujours suivi de son identifiant. */
+export async function appLabel(slug: string): Promise<string> {
+  const { data } = await createServiceClient()
+    .schema('notifications')
+    .from('apps')
+    .select('name')
+    .eq('slug', slug)
+    .maybeSingle()
+  const name = cleanLabel((data as { name?: string } | null)?.name, slug)
+  return name === slug ? slug : `${name} (${slug})`
+}
+
+/** Cet identifiant a-t-il déjà servi (événements, organisations, membres) ? */
+async function slugHasHistory(slug: string): Promise<boolean> {
+  const sb = createServiceClient().schema('notifications')
+  const found = await Promise.all([
+    sb.from('events').select('id').eq('app', slug).limit(1),
+    sb.from('organizations').select('id').eq('app', slug).limit(1),
+    sb.from('recipient_identities').select('id').eq('app', slug).limit(1),
+  ])
+  return found.some((r) => !!r.error || (r.data || []).length > 0)
 }
 
 export async function listApps(userId: string) {
@@ -76,6 +101,13 @@ export async function createApp(
     .eq('owner_user_id', userId)
   if ((count || 0) >= MAX_APPS_PER_USER) {
     return { error: `Limite de ${MAX_APPS_PER_USER} applications par compte atteinte` }
+  }
+
+  // Un identifiant qui a servi garde ses données après suppression de l'app : seul
+  // un opérateur peut le reprendre (ex. passage d'une clé d'environnement en base).
+  if (await slugHasHistory(slug)) {
+    const { data: u } = await sb.auth.admin.getUserById(userId)
+    if (!isOperatorEmail(u?.user?.email)) return { error: 'Cet identifiant est déjà pris' }
   }
 
   const signing_secret = randomBytes(32).toString('hex')
