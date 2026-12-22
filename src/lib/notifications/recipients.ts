@@ -26,7 +26,7 @@ function schema() {
 
 /** Recipient portant une identité-clé (app|discord) donnée, sinon null. */
 async function findByKeyIdentity(
-  kind: 'app' | 'discord',
+  kind: 'app' | 'discord' | 'email',
   app: string | null,
   value: string
 ): Promise<string | null> {
@@ -40,6 +40,32 @@ async function findByKeyIdentity(
   q = app === null ? q.is('app', null) : q.eq('app', app)
   const { data } = await q.maybeSingle()
   return (data as { recipient_id?: string } | null)?.recipient_id ?? null
+}
+
+/**
+ * Fiche d'un destinataire connu par son SEUL email dans cette app : toujours la
+ * même d'un envoi à l'autre, pour que ses refus tiennent. L'adresse n'est clé que
+ * dans ce cas et dans cette app ; elle ne relie jamais deux personnes connues.
+ */
+async function resolveByEmail(app: string, email: string, name: string | null): Promise<ResolvedRecipient> {
+  const known = await findByKeyIdentity('email', app, email)
+  if (known) {
+    if (name) await schema().from('recipients').update({ display_name: name }).eq('id', known)
+    return { recipientId: known, created: false }
+  }
+  const { data, error } = await schema().from('recipients').insert({ display_name: name }).select('id').single()
+  if (error || !data) throw new Error(`resolveByEmail: création impossible (${error?.message || 'inconnue'})`)
+  const id = (data as { id: string }).id
+  const { error: keyError } = await schema()
+    .from('recipient_identities')
+    .insert({ recipient_id: id, kind: 'email', app, value: email, is_key: true })
+  if (!keyError) return { recipientId: id, created: true }
+
+  // Deux envois simultanés : l'autre a créé la fiche, on prend la sienne.
+  await schema().from('recipients').delete().eq('id', id)
+  const winner = await findByKeyIdentity('email', app, email)
+  if (!winner) throw new Error(`resolveByEmail: ${keyError.message}`)
+  return { recipientId: winner, created: false }
 }
 
 /** Rattache une identité à une personne (idempotent). */
@@ -80,6 +106,8 @@ export async function resolveRecipient(d: RecipientDescriptor): Promise<Resolved
   const email = d.email?.toString().trim().toLowerCase() || null
   const authUserId = d.authUserId?.toString().trim() || null
   const name = d.name?.toString().trim() || null
+
+  if (app && email && !appUserId && !discordId && !authUserId) return resolveByEmail(app, email, name)
 
   let recipientId: string | null = null
   let created = false

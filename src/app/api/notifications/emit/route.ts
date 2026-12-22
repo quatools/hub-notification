@@ -6,6 +6,7 @@ import { resolveRoutes, type RouteResult } from '@/lib/notifications/routing'
 import { renderTemplate } from '@/lib/notifications/templates'
 import { getSenderIdentity } from '@/lib/notifications/sender'
 import { resolveRecipient } from '@/lib/notifications/recipients'
+import { refusalsByEmail, refusalsOf } from '@/lib/notifications/refusals'
 import { mintUnsubToken } from '@/lib/notifications/unsubscribe-token'
 import { getDispatcher } from '@/lib/dispatchers'
 import { baseUrl } from '@/lib/oauth/base-url'
@@ -200,6 +201,8 @@ export async function POST(request: NextRequest) {
     userId: string
     dispatchConfig: Record<string, unknown>
     isMember: boolean
+    /** Destinataire connu par son seul email : le refus suit l'adresse. */
+    onlyEmail?: string
     skipReason?: string
   }
 
@@ -261,6 +264,7 @@ export async function POST(request: NextRequest) {
             userId: m.appUserId || m.recipientId,
             dispatchConfig,
             isMember: true,
+            onlyEmail: m.appUserId || m.discordId ? undefined : m.email?.trim().toLowerCase(),
             skipReason,
           })
         }
@@ -296,20 +300,18 @@ export async function POST(request: NextRequest) {
   const memberRecipientIds = Array.from(
     new Set(jobs.filter((j) => j.isMember && j.recipientId).map((j) => j.recipientId as string))
   )
-  let optoutSet = new Set<string>() // `${recipientId}:${workflowId}`
-  if (memberRecipientIds.length > 0) {
-    const { data: optouts } = await supabase
-      .schema('notifications')
-      .from('user_optouts')
-      .select('recipient_id, workflow_id')
-      .in('recipient_id', memberRecipientIds)
-    if (optouts) {
-      optoutSet = new Set(
-        (optouts as { recipient_id: string; workflow_id: string }[]).map(
-          (o) => `${o.recipient_id}:${o.workflow_id}`
-        )
-      )
-    }
+  const workflowIds = Array.from(new Set(routes.map((r) => r.workflow_id)))
+  const onlyEmails = jobs.map((j) => j.onlyEmail).filter((e): e is string => !!e)
+  let optoutSet: Set<string> // `${recipientId}:${workflowId}` ou `${email}:${workflowId}`
+  try {
+    optoutSet = new Set([
+      ...(await refusalsOf(memberRecipientIds, workflowIds)),
+      ...(await refusalsByEmail(auth.app!, onlyEmails, workflowIds)),
+    ])
+  } catch (e) {
+    // Sans la liste des refus, on n'envoie rien.
+    console.error('[emit]', e)
+    return NextResponse.json({ error: 'Désabonnements illisibles, aucun envoi. Réessayez.' }, { status: 503 })
   }
 
   // 8. Créer les exécutions (rapide) PUIS répondre, et dispatcher en arrière-plan.
@@ -324,7 +326,11 @@ export async function POST(request: NextRequest) {
     const { route } = job
 
     // Refus du membre → on n'envoie pas (et on ne crée pas d'exécution).
-    if (job.isMember && job.recipientId && optoutSet.has(`${job.recipientId}:${route.workflow_id}`)) {
+    if (
+      job.isMember &&
+      ((job.recipientId && optoutSet.has(`${job.recipientId}:${route.workflow_id}`)) ||
+        (job.onlyEmail && optoutSet.has(`${job.onlyEmail}:${route.workflow_id}`)))
+    ) {
       continue
     }
 
