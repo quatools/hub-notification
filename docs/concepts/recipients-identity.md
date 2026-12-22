@@ -38,7 +38,7 @@ Plusieurs personnes peuvent partager une adresse (famille, alias générique). L
 hub **n'utilise jamais l'email pour fusionner** deux fiches. Une app fait foi
 pour **ses** identifiants (`app:external_id`), pas pour un compte Discord ou une
 adresse : ces coordonnées servent à livrer ses messages, pas à reconnaître une
-personne connue d'une autre app.
+personne connue d'une autre app. Un désabonnement, lui, est toujours respecté.
 :::
 
 ## Comment une fiche naît : la résolution
@@ -52,6 +52,7 @@ personne connue d'une autre app.
 - s'il existe déjà une personne avec l'identité clé `baas-esport:membre-123`,
   elle est **réutilisée** ;
 - sans `app_user_id`, le `discord_id` sert de clé, **dans cette app seulement** ;
+- avec un `email` seul, l'adresse sert de clé, **dans cette app seulement** ;
 - sinon, une **fiche flottante** est créée et les identités y sont attachées.
 
 Fournissez toujours un `app_user_id` stable : c'est lui qui relie vos envois aux

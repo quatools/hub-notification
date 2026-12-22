@@ -1,6 +1,7 @@
 // Fausse base en mémoire pour les essais locaux : imite PostgREST et l'Auth de
 // Supabase pour les seules requêtes du hub. Données inventées, aucun réseau externe.
-// Usage : node tests/fausse-base.mjs [port]   (GET /_etat, POST /_vide)
+// Usage : node tests/fausse-base.mjs [port]   (GET /_etat, POST /_vide,
+// POST /_panne { methode, table } : fait échouer les requêtes correspondantes jusqu'à /_vide)
 import http from 'node:http'
 import { randomUUID } from 'node:crypto'
 
@@ -17,7 +18,7 @@ const initial = () => ({
   clubs: [{ id: CLUB, name: 'Club Fictif', slug: 'fictif' }],
   club_admins: [{ id: 'ca1', user_id: ALICE, club_id: CLUB, is_active: true }],
   org_admins: [{ id: 'oa1', org_id: CLUB, auth_user_id: ALICE, role: 'owner', created_at: '2026-01-01T00:00:00Z' }],
-  organizations: [], apps: [], api_keys: [], org_settings: [], recipient_event_prefs: [],
+  organizations: [], apps: [], api_keys: [], org_settings: [], recipient_event_prefs: [], recipient_moves: [],
   events: [
     { id: 'ev1', app: 'baas-esport', slug: 'baas.test', label: 'Essai club', category: 'member', audiences: ['member'], supported_channels: ['email'], is_active: true },
     { id: 'ev2', app: 'appli-deux', slug: 'deux.test', label: 'Essai deux', category: 'member', audiences: ['member'], supported_channels: ['email'], is_active: true },
@@ -52,6 +53,7 @@ const initial = () => ({
   ],
 })
 let T = initial()
+let panne = null // { methode, table } : prochaine requête à faire échouer
 
 // Index uniques de la vraie base utiles aux essais.
 const UNIQUES = {
@@ -60,6 +62,8 @@ const UNIQUES = {
   org_admins: (o) => [o.org_id, o.auth_user_id],
   user_optouts: (o) => (o.recipient_id ? [o.recipient_id, o.workflow_id] : null),
   apps: (o) => [o.slug],
+  recipient_event_prefs: (o) => [o.recipient_id, o.event_id],
+  recipient_moves: (o) => [o.from_id, o.app, o.to_id],
 }
 const conflit = (t, o) => {
   const cle = UNIQUES[t]?.(o)
@@ -92,6 +96,42 @@ const joindre = (o, select) => {
   if (/workflow_steps\s*\(/.test(select)) r.workflow_steps = T.workflow_steps.filter((s) => s.workflow_id === o.id)
   return r
 }
+// Même règle que la migration 019 (vérifiée, elle, par tests/migration-019.mjs).
+const rattacher = (p) => {
+  const ids = T.recipient_identities
+  const poser = (t, o) => { if (!conflit(t, o)) T[t].push({ id: randomUUID(), ...o }) }
+  const cle = ids.find((i) => i.kind === 'app' && i.app === p.p_app && i.value === p.p_app_user_id && i.is_key)
+  const de = T.recipients.find((x) => x.id === cle?.recipient_id)
+  if (de?.auth_user_id && de.auth_user_id !== p.p_auth_user_id) return 'taken'
+  let vers = T.recipients.find((x) => x.auth_user_id === p.p_auth_user_id)
+  if (!vers) T.recipients.push((vers = { id: randomUUID(), ...DEFAUTS.recipients(), auth_user_id: p.p_auth_user_id }))
+  Object.assign(vers, { is_claimed: true, display_name: p.p_name ?? vers.display_name })
+  const source = de && de.id !== vers.id ? de.id : null
+  const discords = [p.p_discord_id, COMPTES[p.p_auth_user_id]?.discord,
+    ...ids.filter((i) => i.recipient_id === source && i.kind === 'discord' && (!i.app || i.app === p.p_app)).map((i) => i.value)]
+  const sources = new Set([source, ...ids.filter((i) => i.kind === 'discord' && !i.app && i.is_key && discords.includes(i.value)).map((i) => i.recipient_id)])
+  sources.delete(null); sources.delete(vers.id)
+  const evs = T.events.filter((e) => e.app === p.p_app)
+  const wfs = T.workflows.filter((w) => evs.some((e) => e.id === w.event_id)).map((w) => w.id)
+  for (const s of sources) {
+    for (const o of T.user_optouts.filter((o) => o.recipient_id === s && wfs.includes(o.workflow_id)))
+      poser('user_optouts', { recipient_id: vers.id, workflow_id: o.workflow_id, reason: o.reason })
+    const dnd = T.recipients.find((x) => x.id === s)?.dnd_enabled
+    for (const e of evs) if (dnd || T.recipient_event_prefs.some((x) => x.recipient_id === s && x.event_id === e.id && !x.is_enabled))
+      poser('recipient_event_prefs', { recipient_id: vers.id, event_id: e.id, is_enabled: false })
+    poser('recipient_moves', { from_id: s, app: p.p_app, to_id: vers.id })
+  }
+  if (source) {
+    for (const x of T.workflow_executions) if (x.recipient_id === source && evs.some((e) => e.slug === x.event_slug)) x.recipient_id = vers.id
+    for (const i of ids) if (i.recipient_id === source && i.app === p.p_app) i.recipient_id = vers.id
+    T.user_optouts = T.user_optouts.filter((o) => o.recipient_id !== source || !wfs.includes(o.workflow_id))
+    if (!ids.some((i) => i.recipient_id === source && i.is_key) && ![...T.workflow_executions, ...T.user_optouts].some((o) => o.recipient_id === source))
+      T.recipients = T.recipients.filter((x) => x.id !== source)
+  }
+  poser('recipient_identities', { recipient_id: vers.id, kind: 'app', app: p.p_app, value: p.p_app_user_id, is_key: true })
+  if (p.p_email) poser('recipient_identities', { recipient_id: vers.id, kind: 'email', app: p.p_app, value: p.p_email.toLowerCase(), is_key: false })
+  return 'ok'
+}
 const compte = (uid) => ({ id: uid, aud: 'authenticated', email: COMPTES[uid]?.email, identities: [], user_metadata: {} })
 const lire = (q) => new Promise((k) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => k(b)) })
 
@@ -104,7 +144,9 @@ http.createServer(async (q, r) => {
   }
   try {
     if (u.pathname === '/_etat') return out(200, T)
-    if (u.pathname === '/_vide') { T = initial(); return out(200, {}) }
+    if (u.pathname === '/_vide') { T = initial(); panne = null; return out(200, {}) }
+    if (u.pathname === '/_panne') { panne = JSON.parse(corps); return out(200, {}) }
+    if (panne && q.method === panne.methode && u.pathname.endsWith('/' + panne.table)) return out(500, { message: 'panne simulée' })
     if (u.pathname === '/auth/v1/user') {
       // Le jeton d'essai se termine par « .session-<id> »
       const uid = (q.headers.authorization || '').split('.session-')[1]
@@ -119,6 +161,7 @@ http.createServer(async (q, r) => {
         return out(200, T.club_admins.filter((c) => c.user_id === p.user_uuid)
           .map((c) => ({ club_id: c.club_id, club_name: 'Club Fictif', club_slug: 'fictif', role: 'admin' })))
       }
+      if (rpc === 'claim_app_identity') return out(200, rattacher(p))
       if (rpc === 'merge_recipients') {
         for (const t of ['recipient_identities', 'channels', 'user_optouts', 'workflow_executions'])
           for (const o of T[t]) if (o.recipient_id === p.drop_id) o.recipient_id = p.keep_id
@@ -153,7 +196,10 @@ http.createServer(async (q, r) => {
         T[e] = T[e].filter((o) => !L.some((x) => x.id === o.recipient_id))
     } else L = T[t].filter(garde)
     const total = L.length
-    if (q.method === 'GET' && u.searchParams.has('limit')) L = L.slice(0, Number(u.searchParams.get('limit')))
+    if (q.method === 'GET' && u.searchParams.has('limit')) {
+      const debut = Number(u.searchParams.get('offset') || 0)
+      L = L.slice(debut, debut + Number(u.searchParams.get('limit')))
+    }
     L = L.map((o) => joindre(o, select))
     const h = { 'content-range': `${total ? `0-${total - 1}` : '*'}/${total}` }
     if ((q.headers.accept || '').includes('pgrst.object'))
