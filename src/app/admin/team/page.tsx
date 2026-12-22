@@ -33,7 +33,7 @@ interface TeamData {
   has_owner: boolean
 }
 
-const ROLE_LABEL: Record<Role, string> = { owner: "Propriétaire", admin: "Admin" }
+const ROLE_LABEL: Record<Role, string> = { owner: "Propriétaire", admin: "Administrateur" }
 const ROLE_COLOR: Record<Role, string> = { owner: "#C05B2E", admin: "#24405E" }
 
 function Avatar({ m }: { m: Member }) {
@@ -241,7 +241,7 @@ export default function TeamPage() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => changeRole(m.user_id, "owner")}>Propriétaire</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => changeRole(m.user_id, "admin")}>Admin</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => changeRole(m.user_id, "admin")}>Administrateur</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <AlertDialog>

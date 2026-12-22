@@ -21,7 +21,7 @@ const CLOSED = 'Cette invitation a déjà servi ou a été annulée. Demandez un
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get('token')
-  if (!token) return errorPage(TITLE, "Lien d'invitation incomplet (token manquant).")
+  if (!token) return errorPage(TITLE, 'Ce lien est incomplet. Demandez un nouveau lien au propriétaire.')
 
   const payload = verifyInviteToken(token)
   if (!payload) return errorPage(TITLE, 'Invitation invalide ou expirée. Demandez un nouveau lien au propriétaire.')
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
     title: "Rejoindre l'équipe ?",
     facts: [
       ['Structure', cleanLabel(org?.club_name, payload.org_id)],
-      ['Votre rôle', payload.role === 'owner' ? 'Propriétaire' : 'Admin'],
+      ['Votre rôle', payload.role === 'owner' ? 'Propriétaire' : 'Administrateur'],
       ['Votre compte', user.email || user.id],
     ],
     effects: [
@@ -69,7 +69,9 @@ export async function POST(request: NextRequest) {
 
   const base = baseUrl(request)
   if (form?.get('decision') !== 'confirmer') return NextResponse.redirect(new URL('/', base), 303)
-  if (!(await getDbRole(user.id, req.org_id)) && !(await acceptInvite(req, user.id))) {
+  const inTeam = async () => !!(await getDbRole(user.id, req.org_id))
+  // Relu après un refus : au double clic, le premier envoi a déjà ouvert l'accès.
+  if (!(await inTeam()) && !(await acceptInvite(req, user.id)) && !(await inTeam())) {
     return errorPage(TITLE, CLOSED, 410)
   }
   return NextResponse.redirect(new URL(`/admin?org=${req.org_id}`, base), 303)

@@ -110,6 +110,15 @@ export function takeToken(id: string, ttlSeconds: number): boolean {
   return true
 }
 
+/** Attend jusqu'à 3 s que le premier de deux envois simultanés ait abouti. */
+export async function settled(done: () => Promise<boolean>): Promise<boolean> {
+  for (let i = 0; i < 10; i++) {
+    if (await done()) return true
+    await new Promise((r) => setTimeout(r, 300))
+  }
+  return false
+}
+
 /** Rend un jeton après un échec technique, pour permettre un nouvel essai. */
 export function releaseToken(id: string): void {
   used.delete(id)

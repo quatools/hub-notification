@@ -21,7 +21,7 @@ import { baseUrl } from '@/lib/oauth/base-url'
 import { CONSENT_TTL_SECONDS } from '@/lib/oauth/consent'
 import { isSameSite } from '@/lib/same-origin'
 import {
-  cleanLabel, confirmPage, errorPage, isUsed, openRequest, releaseToken, sealRequest, takeToken, tokenId,
+  cleanLabel, confirmPage, errorPage, isUsed, openRequest, releaseToken, sealRequest, settled, takeToken, tokenId,
 } from '@/lib/confirm'
 
 export const runtime = 'nodejs'
@@ -49,7 +49,7 @@ async function findOrg(orgId: string, app: string): Promise<{ id: string; name: 
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get('token')
-  if (!token) return errorPage(TITLE, "Lien d'administration incomplet (token manquant).")
+  if (!token) return errorPage(TITLE, 'Ce lien est incomplet. Relancez depuis votre application.')
 
   const payload = await verifyLinkToken(token)
   if (!payload) return errorPage(TITLE, "Lien d'administration invalide ou expiré. Relancez depuis votre application.")
@@ -76,12 +76,12 @@ export async function GET(request: NextRequest) {
   const jti = tokenId(token)
   if (isUsed(jti)) return errorPage(TITLE, USED)
 
-  const role = (await orgHasOwner(org.id)) ? 'Admin' : 'Propriétaire'
+  const role = (await orgHasOwner(org.id)) ? 'Administrateur' : 'Propriétaire'
   return confirmPage({
     title: 'Administrer cette organisation ?',
     facts: [
-      ['Organisation (nom donné par l’application)', cleanLabel(org.name, org.id)],
-      ["Application (nom qu'elle déclare)", await appLabel(payload.app)],
+      ['Organisation', cleanLabel(org.name, org.id)],
+      ['Application', await appLabel(payload.app)],
       ['Votre rôle', role],
       ['Votre compte', user.email || user.id],
     ],
@@ -107,7 +107,11 @@ export async function POST(request: NextRequest) {
   const base = baseUrl(request)
   if (form?.get('decision') !== 'confirmer') return NextResponse.redirect(new URL('/admin', base), 303)
   if (!(await findOrg(req.orgId, req.app))) return errorPage(TITLE, 'Organisation inconnue pour cette application.', 404)
-  if (!takeToken(req.jti, MAX_LINK_TTL_SECONDS + CONSENT_TTL_SECONDS)) return errorPage(TITLE, USED)
+  if (!takeToken(req.jti, MAX_LINK_TTL_SECONDS + CONSENT_TTL_SECONDS)) {
+    // Double clic : le premier envoi est en cours ou vient de finir.
+    const done = await settled(async () => !!(await getDbRole(user.id, req.orgId)))
+    return done ? NextResponse.redirect(new URL(`/admin?org=${req.orgId}`, base), 303) : errorPage(TITLE, USED)
+  }
 
   // Premier admin de la structure → owner ; les suivants → admin.
   // (addOrgAdmin ne rétrograde jamais un membre existant.)
