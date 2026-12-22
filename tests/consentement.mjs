@@ -71,10 +71,13 @@ ok('le renouvellement marche toujours', r.status === 200)
 // Code émis pour un autre service sur les mêmes tables (FAUSSE_BASE : adresse de la fausse base locale)
 if (process.env.FAUSSE_BASE) {
   const etranger = 'code-autre-service-' + randomBytes(4).toString('hex')
-  await fetch(process.env.FAUSSE_BASE + '/rest/v1/oauth_auth_codes', { method: 'POST', body: JSON.stringify({
-    code: etranger, client_id, redirect_uri: RET, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+  const etranger2 = etranger + '-bis'
+  for (const code of [etranger, etranger2]) await fetch(process.env.FAUSSE_BASE + '/rest/v1/oauth_auth_codes', { method: 'POST', body: JSON.stringify({
+    code, client_id, redirect_uri: RET, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     user_id: 'u', club_id: ORG, resource: `https://autre.exemple.test/api/mcp/${ORG}`, expires_at: new Date(Date.now() + 60000).toISOString() }) })
   r = await json('/api/oauth/token', { ...echange, code: etranger })
   ok("code d'un autre service refusé", r.status === 400 && (await r.json()).error_description === 'Code émis pour un autre service')
+  r = await post('/api/oauth/token', JSON.stringify({ ...echange, code: etranger2 }), { 'content-type': 'application/json', 'x-forwarded-host': 'autre.exemple.test', 'x-forwarded-proto': 'https' })
+  ok("code d'un autre service refusé même avec un en-tête falsifié", r.status === 400)
 }
 console.log(`${n} contrôles réussis`)

@@ -7,13 +7,12 @@
 import { NextRequest } from 'next/server'
 
 export function baseUrl(request: NextRequest): string {
-  const forwardedHost = request.headers.get('x-forwarded-host')
-  const host = forwardedHost || request.headers.get('host')
+  // X-Forwarded-Host n'est pas lu : l'appelant peut l'écrire, et cette adresse décide à
+  // quel service appartient un accès. Le proxy (Caddy) transmet Host tel quel.
+  const host = request.headers.get('host')
   if (host) {
-    const proto =
-      request.headers.get('x-forwarded-proto') ||
-      (host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https')
-    return `${proto}://${host}`
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)
+    return `${local ? 'http' : 'https'}://${host}`
   }
   return request.nextUrl.origin
 }
