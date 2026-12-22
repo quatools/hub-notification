@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAuthenticatedUser } from '@/lib/supabase/api-auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { resolveRecipient } from '@/lib/notifications/recipients'
+import { belongsToOrg } from '@/lib/auth/member-orgs'
 
 // GET /api/user/preferences?org_id=xxx
 // Snapshot complet pour l'écran « Mes notifications » : ne pas déranger, compte
@@ -13,6 +14,9 @@ export async function GET(request: NextRequest) {
 
   const orgId = request.nextUrl.searchParams.get('org_id')
   if (!orgId) return NextResponse.json({ error: 'org_id requis' }, { status: 400 })
+  if (!(await belongsToOrg(user.id, orgId))) {
+    return NextResponse.json({ error: 'Non autorisé' }, { status: 403 })
+  }
 
   const supabase = createServiceClient()
 
