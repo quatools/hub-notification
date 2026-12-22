@@ -11,6 +11,63 @@
 
 # Fichier : index.md
 
+---
+layout: home
+
+hero:
+  name: Hub Notification
+  text: Vos notifications, votre vie, vos choix.
+  tagline: >-
+    Le hub de notifications multi-tenant, en marque blanche et souverain.
+    Une seule intégration pour Email, Discord et plus — configurable par l'IA,
+    avec des préférences que le membre possède vraiment.
+  actions:
+    - theme: brand
+      text: Démarrer en 5 minutes
+      link: /quickstart
+    - theme: alt
+      text: Comprendre les concepts
+      link: /concepts/overview
+    - theme: alt
+      text: Code source (MIT)
+      link: https://github.com/quatools/hub-notification
+
+features:
+  - icon: 🪪
+    title: Souveraineté du membre
+    details: >-
+      Chaque destinataire possède une fiche canonique et un graphe d'identité.
+      Il active, refuse ou redirige ses notifications vers ses propres canaux,
+      et garde un historique transparent de tout ce qui lui a été envoyé.
+  - icon: 🤖
+    title: Configuration par l'IA (MCP)
+    details: >-
+      Un serveur MCP par organisation. Un admin configure ses canaux, ses
+      workflows et ses messages en langage naturel depuis Claude — sans toucher
+      à l'interface.
+  - icon: 🎨
+    title: Marque blanche
+    details: >-
+      Chaque organisation envoie sous SA marque : nom d'expéditeur, domaine
+      d'envoi vérifié (SPF/DKIM/DMARC), embeds Discord aux couleurs du club.
+  - icon: 🇪🇺
+    title: Souverain par défaut
+    details: >-
+      SMTP générique (Scaleway TEM, Brevo, OVH…), Discord, aucune dépendance
+      à un fournisseur US imposé. Self-hostable, code ouvert et auditable.
+  - icon: 🔌
+    title: Une intégration, tous les canaux
+    details: >-
+      Vos apps émettent un événement ; le hub résout les workflows, applique
+      les templates et dispatche sur chaque canal. L'app ne connaît jamais les
+      canaux ni les préférences.
+  - icon: 📖
+    title: Open source
+    details: >-
+      Publié sous licence MIT. Auditez exactement comment vos notifications
+      sont traitées — la transparence fait partie du produit.
+---
+
 ## En une phrase
 
 **Hub Notification** centralise toutes les notifications de vos applications
@@ -659,15 +716,16 @@ Les **coordonnées** rattachées à une personne. Chaque identité a un `kind` :
 | `kind` | Exemple de valeur | Clé de fusion ? |
 |---|---|---|
 | `app` | `baas-esport` + `membre-123` | ✅ oui (`is_key = true`) |
-| `discord` | `123456789012345678` | ✅ oui |
+| `discord` | `123456789012345678` | ❌ non — indice propre à l'app qui le fournit |
 | `email` | `jean@example.com` | ❌ non — **indice** |
 | `phone` | `+33…` | ❌ non — indice |
 
 > **L'email est un indice, jamais une clé**
 Plusieurs personnes peuvent partager une adresse (famille, alias générique). Le
-hub **n'utilise jamais l'email pour fusionner** deux fiches. Seules les
-identités *clés* (`app:external_id`, `discord`) sont uniques globalement et
-servent à reconnaître une personne. Ce choix évite les fusions abusives.
+hub **n'utilise jamais l'email pour fusionner** deux fiches. Une app fait foi
+pour **ses** identifiants (`app:external_id`), pas pour un compte Discord ou une
+adresse : ces coordonnées servent à livrer ses messages, pas à reconnaître une
+personne connue d'une autre app.
 
 ## Comment une fiche naît : la résolution
 
@@ -677,29 +735,34 @@ servent à reconnaître une personne. Ce choix évite les fusions abusives.
 { "app_user_id": "membre-123", "email": "jean@x.fr", "discord_id": "1234…", "name": "Jean" }
 ```
 
-- s'il existe déjà une personne avec l'identité clé `baas-esport:membre-123`
-  (ou ce `discord_id`), elle est **réutilisée** ;
-- sinon, une **fiche flottante** est créée et les identités y sont attachées
-  (app & Discord en clés, email en indice).
+- s'il existe déjà une personne avec l'identité clé `baas-esport:membre-123`,
+  elle est **réutilisée** ;
+- sans `app_user_id`, le `discord_id` sert de clé, **dans cette app seulement** ;
+- sinon, une **fiche flottante** est créée et les identités y sont attachées.
+
+Fournissez toujours un `app_user_id` stable : c'est lui qui relie vos envois aux
+réglages du membre.
 
 Aucun envoi n'a lieu pendant la résolution : on ne fait qu'identifier/rattacher.
 
 ## Le rattachement de compte (account linking)
 
-Quand le membre se connecte au hub depuis votre app, sa fiche flottante est
-**fusionnée** dans son compte hub :
+Quand le membre se connecte au hub depuis votre app, ce que sa fiche flottante
+tient de **votre app** rejoint son compte hub :
 
 ```text
 1. Dans votre app, le membre clique « Gérer mes notifications ».
 2. L'app le redirige vers  /api/link?token=…  (jeton signé HMAC, courte durée).
 3. Le hub vérifie le jeton, exige une session (login si besoin).
-4. claimAppIdentity() : la personne est ancrée à auth.users ; toute fiche
-   flottante portant la même identité clé est fusionnée (merge_recipients).
-5. Redirection vers /preferences — le membre voit et gère ses notifications.
+4. Le membre confirme (écran affiché au premier rattachement seulement).
+5. claimAppIdentity() : la personne est ancrée à auth.users ; l'identité,
+   l'historique et les refus de votre app la rejoignent.
+6. Redirection vers /preferences — le membre voit et gère ses notifications.
 ```
 
-La fusion déplace **sans perte** les identités, canaux, opt-out et historique de
-la fiche absorbée vers la fiche canonique.
+Une fiche connue de plusieurs apps se rattache app par app : le membre passe une
+fois par le lien de chacune. Une identité déjà reliée à un autre compte hub n'est
+jamais reprise.
 
 Voir [Souveraineté du membre](/guides/member-sovereignty) pour l'expérience
 côté membre, et [Rattachement (/link)](/api/link) pour le contrat technique du
@@ -1024,8 +1087,10 @@ Cette souveraineté repose sur la couche
 3. **Un canal « membre concerné » ne retombe jamais sur un tiers** : sans
    destinataire explicite, le hub échoue plutôt que de livrer au mauvais
    endroit.
-4. **Rattachement réversible et sans perte** : quand le membre réclame sa fiche,
-   identités, canaux, opt-out et historique sont fusionnés proprement.
+4. **Rattachement confirmé, app par app** : quand le membre réclame sa fiche,
+   l'identité, les refus et l'historique de cette app le rejoignent.
+5. **Adresse choisie, adresse privée** : quand un membre reçoit sur son propre
+   compte, l'organisation voit l'envoi, jamais l'adresse.
 
 ## Le rattachement de compte
 
@@ -1033,7 +1098,7 @@ Pour passer d'une fiche flottante (créée par les `emit`) à des préférences
 contrôlées, le membre **rattache son compte** :
 
 ```text
-App partenaire → /api/link?token=… → login hub → claimAppIdentity → /preferences
+App partenaire → /api/link?token=… → login hub → confirmation → claimAppIdentity → /preferences
 ```
 
 Détail technique : [Rattachement (/link)](/api/link).
@@ -1344,7 +1409,7 @@ Content-Type: application/json
 |---|---|---|
 | `app_user_id` | string | Id du membre côté app (clé d'identité). |
 | `email` | string | Email du membre (indice). |
-| `discord_id` | string | Snowflake Discord du membre (clé d'identité). |
+| `discord_id` | string | Snowflake Discord du membre (adresse de livraison ; clé seulement sans `app_user_id`, dans votre app). |
 | `name` | string | Nom affiché. |
 
 Le hub enregistre ces coordonnées sur une **fiche destinataire canonique**,
@@ -1530,16 +1595,17 @@ Concept détaillé : [Destinataires & identités](/concepts/recipients-identity)
       https://hub.quatools.fr/api/link?token=<JETON>
 3. Le hub vérifie le jeton. Si pas de session hub → login (Discord OAuth),
    puis reprise du flux.
-4. claimAppIdentity() ancre la personne à auth.users et fusionne toute fiche
-   flottante portant la même identité clé.
-5. Redirection vers /preferences?linked=1.
+4. Premier rattachement : le membre confirme sur un écran du hub.
+5. claimAppIdentity() ancre la personne à auth.users et lui rattache l'identité,
+   l'historique et les refus de votre app.
+6. Redirection vers /preferences?linked=1.
 ```
 
 ## Le jeton de rattachement
 
 Le jeton est signé en **HMAC-SHA256** avec le **secret de signature de l'app**,
-et porte une **courte durée de validité** (≈ 2 min) pour éviter le rejeu et
-l'usurpation d'identité.
+et porte une **courte durée de validité** (≈ 2 min). Au-delà de **15 minutes**, le
+hub refuse le jeton. Il ne sert qu'une fois : générez-en un à chaque clic.
 
 Le secret de signature dépend du type d'app :
 - **app self-service** (créée dans l'espace développeur) : le **`signing_secret`**
@@ -1553,8 +1619,8 @@ Charge utile typique :
 | `app` | **Slug** de l'app émettrice (ex. `baas-esport`) — **pas** le nom affiché ni l'UUID de l'URL `/developer/<uuid>`. |
 | `app_user_id` | Id du membre côté app. |
 | `org_id` | Organisation concernée. |
-| `discord_id`, `email`, `name` | Coordonnées connues (optionnelles). |
-| `exp` | Expiration courte. |
+| `email`, `name` | Coordonnées connues (optionnelles). `discord_id` est accepté mais ignoré. |
+| `exp` | Expiration courte (15 min au plus). |
 
 > **Quel secret pour signer ?**
 Signez avec le **`signing_secret`** de votre app self-service (**pas** la clé API,
@@ -1601,8 +1667,10 @@ Pour un **lien admin**, ajoutez `scope: "admin"` au payload et redirigez vers
 
 ## Comportement
 
-- **Jeton valide + session présente** → fiche réclamée/fusionnée, redirection
-  vers `/preferences`.
+- **Jeton valide + session présente** → écran de confirmation, puis rattachement
+  et redirection vers `/preferences`.
+- **Membre déjà rattaché** → `/preferences` directement, sans écran.
+- **Identité reliée à un autre compte hub** → `409`, aucune fiche modifiée.
 - **Jeton valide + pas de session** → redirection vers le login avec `next`
   préservé, puis reprise.
 - **Jeton invalide ou expiré** → erreur, aucune fiche modifiée.
@@ -1637,12 +1705,12 @@ https://hub.quatools.fr/api/link-admin?token=<JETON>
 ```
 
 Le hub vérifie la signature, **que l'org appartient bien à l'app** qui signe
-(anti-usurpation inter-app), exige une session hub (login si besoin), puis
-enregistre l'utilisateur comme **admin de l'org**. Redirection vers
+(anti-usurpation inter-app), exige une session hub (login si besoin), demande une
+confirmation, puis enregistre l'utilisateur comme **admin de l'org**. Redirection vers
 `/admin?org=<org_id>`, où il configure canaux et workflows comme pour un club.
 
 > **Idempotent**
-Ré-ouvrir le lien ne crée pas de doublon : l'utilisateur reste simplement admin.
+Un utilisateur déjà admin arrive directement sur `/admin`, sans écran ni doublon.
 
 > **Rôles & équipe**
 Le **premier** admin à réclamer une org en devient **propriétaire** (`owner`) ;

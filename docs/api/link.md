@@ -14,16 +14,17 @@ Concept détaillé : [Destinataires & identités](/concepts/recipients-identity)
       https://hub.quatools.fr/api/link?token=<JETON>
 3. Le hub vérifie le jeton. Si pas de session hub → login (Discord OAuth),
    puis reprise du flux.
-4. claimAppIdentity() ancre la personne à auth.users et fusionne toute fiche
-   flottante portant la même identité clé.
-5. Redirection vers /preferences?linked=1.
+4. Premier rattachement : le membre confirme sur un écran du hub.
+5. claimAppIdentity() ancre la personne à auth.users et lui rattache l'identité,
+   l'historique et les refus de votre app.
+6. Redirection vers /preferences?linked=1.
 ```
 
 ## Le jeton de rattachement
 
 Le jeton est signé en **HMAC-SHA256** avec le **secret de signature de l'app**,
-et porte une **courte durée de validité** (≈ 2 min) pour éviter le rejeu et
-l'usurpation d'identité.
+et porte une **courte durée de validité** (≈ 2 min). Au-delà de **15 minutes**, le
+hub refuse le jeton. Il ne sert qu'une fois : générez-en un à chaque clic.
 
 Le secret de signature dépend du type d'app :
 - **app self-service** (créée dans l'espace développeur) : le **`signing_secret`**
@@ -37,8 +38,8 @@ Charge utile typique :
 | `app` | **Slug** de l'app émettrice (ex. `baas-esport`) — **pas** le nom affiché ni l'UUID de l'URL `/developer/<uuid>`. |
 | `app_user_id` | Id du membre côté app. |
 | `org_id` | Organisation concernée. |
-| `discord_id`, `email`, `name` | Coordonnées connues (optionnelles). |
-| `exp` | Expiration courte. |
+| `email`, `name` | Coordonnées connues (optionnelles). `discord_id` est accepté mais ignoré. |
+| `exp` | Expiration courte (15 min au plus). |
 
 ::: warning Quel secret pour signer ?
 Signez avec le **`signing_secret`** de votre app self-service (**pas** la clé API,
@@ -86,8 +87,10 @@ Pour un **lien admin**, ajoutez `scope: "admin"` au payload et redirigez vers
 
 ## Comportement
 
-- **Jeton valide + session présente** → fiche réclamée/fusionnée, redirection
-  vers `/preferences`.
+- **Jeton valide + session présente** → écran de confirmation, puis rattachement
+  et redirection vers `/preferences`.
+- **Membre déjà rattaché** → `/preferences` directement, sans écran.
+- **Identité reliée à un autre compte hub** → `409`, aucune fiche modifiée.
 - **Jeton valide + pas de session** → redirection vers le login avec `next`
   préservé, puis reprise.
 - **Jeton invalide ou expiré** → erreur, aucune fiche modifiée.
@@ -123,12 +126,12 @@ https://hub.quatools.fr/api/link-admin?token=<JETON>
 ```
 
 Le hub vérifie la signature, **que l'org appartient bien à l'app** qui signe
-(anti-usurpation inter-app), exige une session hub (login si besoin), puis
-enregistre l'utilisateur comme **admin de l'org**. Redirection vers
+(anti-usurpation inter-app), exige une session hub (login si besoin), demande une
+confirmation, puis enregistre l'utilisateur comme **admin de l'org**. Redirection vers
 `/admin?org=<org_id>`, où il configure canaux et workflows comme pour un club.
 
 ::: tip Idempotent
-Ré-ouvrir le lien ne crée pas de doublon : l'utilisateur reste simplement admin.
+Un utilisateur déjà admin arrive directement sur `/admin`, sans écran ni doublon.
 :::
 
 ::: info Rôles & équipe
