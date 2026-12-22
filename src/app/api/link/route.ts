@@ -19,7 +19,7 @@ import { baseUrl } from '@/lib/oauth/base-url'
 import { CONSENT_TTL_SECONDS } from '@/lib/oauth/consent'
 import { isSameSite } from '@/lib/same-origin'
 import {
-  cleanLabel, confirmPage, errorPage, isUsed, openRequest, releaseToken, sealRequest, takeToken, tokenId,
+  cleanLabel, confirmPage, errorPage, isUsed, openRequest, releaseToken, sealRequest, settled, takeToken, tokenId,
 } from '@/lib/confirm'
 
 export const runtime = 'nodejs'
@@ -35,12 +35,13 @@ interface LinkRequest {
   app: string
   appUserId: string
   email: string | null
+  discordId: string | null
   name: string | null
 }
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get('token')
-  if (!token) return errorPage(TITLE, 'Lien de rattachement incomplet (token manquant).')
+  if (!token) return errorPage(TITLE, 'Ce lien est incomplet. Relancez depuis votre application.')
 
   const payload = await verifyLinkToken(token)
   if (!payload) return errorPage(TITLE, 'Lien de rattachement invalide ou expiré. Relancez depuis votre application.')
@@ -68,19 +69,20 @@ export async function GET(request: NextRequest) {
     app: payload.app,
     appUserId: payload.app_user_id,
     email: typeof payload.email === 'string' ? payload.email : null,
+    discordId: payload.discord_id ? String(payload.discord_id) : null,
     name: typeof payload.name === 'string' ? payload.name : null,
   })
   const profile = cleanLabel(payload.name || payload.email, payload.app_user_id.slice(0, 80))
   return confirmPage({
     title: 'Relier vos notifications ?',
     facts: [
-      ["Application (nom qu'elle déclare)", await appLabel(payload.app)],
+      ['Application', await appLabel(payload.app)],
       ['Votre profil dans cette application', profile],
       ['Votre compte', user.email || user.id],
     ],
     effects: [
       'les notifications de cette application rejoignent votre historique ;',
-      "ses messages suivent vos réglages et arrivent sur vos comptes de réception (l'application ne voit pas ces adresses).",
+      "ses messages suivent vos réglages. L'application ne voit pas l'adresse e-mail ou le Discord que vous avez choisi.",
     ],
     action: '/api/link',
     sealed,
@@ -99,10 +101,14 @@ export async function POST(request: NextRequest) {
 
   const base = baseUrl(request)
   if (form?.get('decision') !== 'confirmer') return NextResponse.redirect(new URL('/preferences', base), 303)
-  if (!takeToken(req.jti, MAX_LINK_TTL_SECONDS + CONSENT_TTL_SECONDS)) return errorPage(TITLE, USED)
+  if (!takeToken(req.jti, MAX_LINK_TTL_SECONDS + CONSENT_TTL_SECONDS)) {
+    // Double clic : le premier envoi est en cours ou vient de finir.
+    const done = await settled(async () => (await appIdentityState(user.id, req.app, req.appUserId)) === 'mine')
+    return done ? NextResponse.redirect(new URL('/preferences?linked=1', base), 303) : errorPage(TITLE, USED)
+  }
 
   try {
-    await claimAppIdentity(user.id, req.name, { app: req.app, appUserId: req.appUserId, email: req.email })
+    await claimAppIdentity(user.id, req.name, { app: req.app, appUserId: req.appUserId, email: req.email, discordId: req.discordId })
   } catch (e) {
     if (e instanceof IdentityTakenError) return errorPage(TITLE, TAKEN, 409)
     releaseToken(req.jti)
