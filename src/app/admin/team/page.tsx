@@ -185,7 +185,7 @@ export default function TeamPage() {
                     </button>
                   </div>
                 ) : (
-                  <p className="text-[11.5px] text-muted-foreground">Lien valable 7 jours.</p>
+                  <p className="text-[11.5px] text-muted-foreground">Lien valable 7 jours, pour une seule personne.</p>
                 )}
               </div>
               <DialogFooter>
@@ -251,7 +251,7 @@ export default function TeamPage() {
                     <AlertDialogContent>
                       <AlertDialogHeader>
                         <AlertDialogTitle>Retirer ce membre ?</AlertDialogTitle>
-                        <AlertDialogDescription>Il ne pourra plus gérer les notifications de cette structure.</AlertDialogDescription>
+                        <AlertDialogDescription>Il ne pourra plus gérer les notifications de cette structure. Les invitations en attente seront annulées.</AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
                         <AlertDialogCancel>Annuler</AlertDialogCancel>

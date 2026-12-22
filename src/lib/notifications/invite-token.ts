@@ -1,12 +1,14 @@
 /**
  * Jeton d'invitation à une équipe (signé par le HUB, pas par une app).
- * Un owner génère un lien ; quiconque le suit et se connecte rejoint l'org avec
- * le rôle indiqué. Signé HMAC-SHA256 avec le secret de signature interne du hub.
+ * Un owner génère un lien ; la première personne qui l'accepte rejoint l'org avec
+ * le rôle indiqué (la place réservée `invite_id` ne sert qu'une fois). Signé HMAC-SHA256 avec le secret de signature interne du hub.
  */
 import { createHmac, timingSafeEqual } from 'crypto'
 import { getSigningSecret } from '@/lib/signing-secret'
 
 export interface InviteTokenPayload {
+  invite_id: string // place réservée dans org_admins (lib/auth/org-team)
+  by: string // propriétaire qui invite
   org_id: string
   role: 'owner' | 'admin'
   exp: number // unix seconds
@@ -30,7 +32,7 @@ export function verifyInviteToken(token: string): InviteTokenPayload | null {
   } catch {
     return null
   }
-  if (!payload.org_id || (payload.role !== 'owner' && payload.role !== 'admin')) return null
+  if (!payload?.invite_id || !payload.by || !payload.org_id || (payload.role !== 'owner' && payload.role !== 'admin')) return null
 
   let secret: string
   try {
