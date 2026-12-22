@@ -11,7 +11,7 @@ import { SignJWT, jwtVerify } from 'jose'
 import { createHash, randomBytes } from 'crypto'
 
 let cachedKey: Uint8Array | null = null
-function getKey(): Uint8Array {
+export function getKey(): Uint8Array {
   if (cachedKey) return cachedKey
   const secret = process.env.MCP_OAUTH_SECRET
   if (!secret || secret.length < 32) {

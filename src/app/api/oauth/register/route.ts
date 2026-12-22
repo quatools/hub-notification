@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { randomToken } from '@/lib/oauth/jwt'
+import { isAllowedRedirectUri } from '@/lib/oauth/consent'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -28,10 +29,8 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const redirectUris: string[] = Array.isArray(body?.redirect_uris) ? body.redirect_uris : []
-  const validUris = redirectUris.filter(
-    (u) => typeof u === 'string' && (u.startsWith('https://') || u.startsWith('http://localhost'))
-  )
+  const redirectUris: unknown[] = Array.isArray(body?.redirect_uris) ? body.redirect_uris : []
+  const validUris = redirectUris.filter(isAllowedRedirectUri)
   if (validUris.length === 0) {
     return NextResponse.json(
       { error: 'invalid_redirect_uri', error_description: 'Au moins une redirect_uri HTTPS est requise' },
