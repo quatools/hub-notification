@@ -6,7 +6,7 @@ import { resolveRoutes, type RouteResult } from '@/lib/notifications/routing'
 import { renderTemplate } from '@/lib/notifications/templates'
 import { getSenderIdentity } from '@/lib/notifications/sender'
 import { resolveRecipient } from '@/lib/notifications/recipients'
-import { fichesToRespect, movedTo, mutedFiches, refusalsByEmail, refusalsOf } from '@/lib/notifications/refusals'
+import { choicesByEmail, emailOnlyToRespect, fichesToRespect, movedTo, mutedFiches, refusalsOf } from '@/lib/notifications/refusals'
 import { PERSONAL_ERROR } from '@/lib/notifications/log-privacy'
 import { mintUnsubToken } from '@/lib/notifications/unsubscribe-token'
 import { getDispatcher } from '@/lib/dispatchers'
@@ -307,11 +307,14 @@ export async function POST(request: NextRequest) {
   const workflowIds = Array.from(new Set(routes.map((r) => r.workflow_id)))
   const onlyEmails = jobs.map((j) => j.onlyEmail).filter((e): e is string => !!e)
   let optoutSet: Set<string> // `${recipientId}:${workflowId}` ou `${email}:${workflowId}`
-  let muted: Set<string>
+  let muted: Set<string> // fiches, ou adresses
   /** Autres fiches dont les refus valent pour ce membre (anciennes, ou déplacées). */
   const alsoOf = new Map<string, string[]>()
   try {
     const older = await fichesToRespect(auth.app!, members)
+    for (const [id, more] of await emailOnlyToRespect(auth.app!, members)) {
+      older.set(id, [...(older.get(id) || []), ...more])
+    }
     const ids = Array.from(new Set([...memberRecipientIds, ...Array.from(older.values()).flat()]))
     optoutSet = await refusalsOf(ids, workflowIds)
     muted = await mutedFiches(ids, notifEvent.id)
@@ -320,7 +323,9 @@ export async function POST(request: NextRequest) {
     const targets = Array.from(moved.values()).flat()
     for (const k of await refusalsOf(targets, workflowIds)) optoutSet.add(k)
     for (const k of await mutedFiches(targets, notifEvent.id)) muted.add(k)
-    for (const k of await refusalsByEmail(auth.app!, onlyEmails, workflowIds)) optoutSet.add(k)
+    const byEmail = await choicesByEmail(auth.app!, onlyEmails, workflowIds, notifEvent.id)
+    for (const k of byEmail.refused) optoutSet.add(k)
+    for (const k of byEmail.muted) muted.add(k)
     for (const id of memberRecipientIds) alsoOf.set(id, [...(older.get(id) || []), ...(moved.get(id) || [])])
   } catch (e) {
     // Sans la liste des refus, on n'envoie rien.
@@ -346,7 +351,7 @@ export async function POST(request: NextRequest) {
         [job.recipientId, ...(alsoOf.get(job.recipientId) || [])].some(
           (id) => muted.has(id) || optoutSet.has(`${id}:${route.workflow_id}`)
         )) ||
-        (job.onlyEmail && optoutSet.has(`${job.onlyEmail}:${route.workflow_id}`)))
+        (job.onlyEmail && (muted.has(job.onlyEmail) || optoutSet.has(`${job.onlyEmail}:${route.workflow_id}`))))
     ) {
       continue
     }

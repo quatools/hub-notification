@@ -38,7 +38,7 @@ Charge utile typique :
 | `app` | **Slug** de l'app émettrice (ex. `baas-esport`) — **pas** le nom affiché ni l'UUID de l'URL `/developer/<uuid>`. |
 | `app_user_id` | Id du membre côté app. |
 | `org_id` | Organisation concernée. |
-| `email`, `name` | Coordonnées connues (optionnelles). `discord_id` sert seulement à respecter d'anciens désabonnements. |
+| `email`, `name` | Coordonnées connues (optionnelles). `discord_id` et `email` servent aussi à respecter d'anciens désabonnements. |
 | `exp` | Expiration courte (15 min au plus). |
 
 ::: warning Quel secret pour signer ?

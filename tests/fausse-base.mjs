@@ -110,6 +110,9 @@ const rattacher = (p) => {
   const discords = [p.p_discord_id, COMPTES[p.p_auth_user_id]?.discord,
     ...ids.filter((i) => i.recipient_id === source && i.kind === 'discord' && (!i.app || i.app === p.p_app)).map((i) => i.value)]
   const sources = new Set([source, ...ids.filter((i) => i.kind === 'discord' && !i.app && i.is_key && discords.includes(i.value)).map((i) => i.recipient_id)])
+  for (const i of ids) if (i.kind === 'email' && (!i.app || i.app === p.p_app) && i.value === p.p_email?.trim().toLowerCase()
+    && !T.recipients.find((x) => x.id === i.recipient_id)?.auth_user_id
+    && !ids.some((k) => k.recipient_id === i.recipient_id && ['app', 'discord'].includes(k.kind))) sources.add(i.recipient_id)
   sources.delete(null); sources.delete(vers.id)
   const evs = T.events.filter((e) => e.app === p.p_app)
   const wfs = T.workflows.filter((w) => evs.some((e) => e.id === w.event_id)).map((w) => w.id)

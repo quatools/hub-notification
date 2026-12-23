@@ -74,6 +74,12 @@ ok("fiche de deux apps : l'autre app garde identité, historique et refus", (awa
   && (await q("SELECT 1 FROM workflow_executions WHERE recipient_id = $1 AND event_slug = 'b.1'", [MIXTE])).length === 1
   && (await q("SELECT 1 FROM recipient_identities WHERE recipient_id = $1 AND app = 'app-b'", [MIXTE])).length === 1
   && (await q("SELECT 1 FROM workflow_executions WHERE recipient_id = $1", [moi])).length === 2)
+await db.exec(`INSERT INTO recipients (id) VALUES ('${u(19)}');
+  INSERT INTO recipient_identities (recipient_id, kind, app, value, is_key) VALUES ('${u(19)}','email','app-a','m@x.test',true);
+  DELETE FROM user_optouts WHERE recipient_id = '${moi}';
+  INSERT INTO user_optouts (recipient_id, workflow_id) VALUES ('${u(19)}','${u(52)}'), ('${u(19)}','${u(53)}')`)
+await claim(MOI, 'm4')
+ok('refus posés par email seul repris, pour cette app seulement', (await refus(moi)) === u(52) && (await refus(u(19))) === [u(52), u(53)].join())
 await db.exec(`INSERT INTO recipients (id, dnd_enabled) VALUES ('${u(15)}', true);
   INSERT INTO recipient_identities (recipient_id, kind, value, is_key) VALUES ('${u(15)}','discord','${D2}',true)`)
 await claim(MOI, 'm3')
@@ -101,6 +107,10 @@ await db.exec(sql(REP + '3_retour_arriere.sql'))
 ok("retour arrière : état d'origine", (await photo()) === avant)
 await db.exec(sql(REP + '2_reprise.sql'))
 ok('reprise possible après un retour arrière', (await clubs()).length === 2)
+
+avant = await photo()
+await db.exec(sql('migrations/019_claim_app_identity.sql'))
+ok('019 rejouée sur une base remplie : aucune donnée changée', (await photo()) === avant)
 
 console.log(`\n${n - rates}/${n} contrôles réussis`)
 process.exit(rates ? 1 : 0)

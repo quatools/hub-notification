@@ -24,7 +24,7 @@ REVOKE ALL ON notifications.recipient_moves FROM anon, authenticated;
 GRANT ALL ON notifications.recipient_moves TO service_role;
 
 -- Renvoie 'ok', ou 'taken' si l'identité appartient à un autre compte (rien n'est modifié).
--- p_discord_id (déclaré par l'app) ne sert qu'à retrouver des REFUS à respecter.
+-- p_discord_id et p_email (déclarés par l'app) ne servent qu'à retrouver des REFUS à respecter.
 CREATE OR REPLACE FUNCTION notifications.claim_app_identity(
   p_auth_user_id uuid,
   p_app          text,
@@ -72,7 +72,8 @@ BEGIN
   END IF;
 
   -- 1. Refus à reprendre, pour les événements de CETTE app seulement : ceux de la
-  --    fiche flottante, et ceux des anciennes fiches portant le même compte Discord.
+  --    fiche flottante, des anciennes fiches portant le même compte Discord, et des
+  --    fiches connues par ce seul email.
   SELECT array_agg(DISTINCT d) INTO v_discords
   FROM (
     SELECT p_discord_id AS d
@@ -87,6 +88,11 @@ BEGIN
     SELECT v_from AS id
     UNION ALL SELECT i.recipient_id FROM recipient_identities i
       WHERE i.kind = 'discord' AND i.app IS NULL AND i.is_key AND i.value = ANY (v_discords)
+    UNION ALL SELECT i.recipient_id FROM recipient_identities i
+      JOIN recipients r ON r.id = i.recipient_id AND r.auth_user_id IS NULL
+      WHERE i.kind = 'email' AND (i.app IS NULL OR i.app = p_app) AND i.value = lower(trim(p_email))
+        AND NOT EXISTS (SELECT 1 FROM recipient_identities k
+                        WHERE k.recipient_id = i.recipient_id AND k.kind IN ('app', 'discord'))
   ) s
   WHERE id IS NOT NULL AND id <> v_keep;
 

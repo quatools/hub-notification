@@ -37,12 +37,8 @@ export async function refusalsOf(recipientIds: string[], workflowIds: string[]):
   return found
 }
 
-/**
- * Refus liés à une ADRESSE : `${email}:${workflowId}`. Un destinataire connu par
- * son seul email a pu recevoir une fiche par envoi : son refus est sur l'une d'elles.
- * On ne lit que les adresses fournies par cette app (ou anciennes, sans app).
- */
-export async function refusalsByEmail(app: string, emails: string[], workflowIds: string[]): Promise<Set<string>> {
+/** Adresses portées par chaque fiche, parmi celles fournies par cette app (ou anciennes, sans app). */
+async function fichesByEmail(app: string, emails: string[]): Promise<Map<string, Set<string>>> {
   const emailsOf = new Map<string, Set<string>>()
   for (const values of lots(Array.from(new Set(emails)))) {
     for (let from = 0; ; from += PAGE) {
@@ -63,12 +59,92 @@ export async function refusalsByEmail(app: string, emails: string[], workflowIds
       if (rows.length < PAGE) break
     }
   }
-  const found = new Set<string>()
-  for (const key of await refusalsOf(Array.from(emailsOf.keys()), workflowIds)) {
+  return emailsOf
+}
+
+/**
+ * Choix liés à une ADRESSE, pour les destinataires connus par leur seul email. Un tel
+ * destinataire a pu recevoir une fiche par envoi, ou avoir un compte relié : ses refus
+ * (`${email}:${workflowId}`), son « ne pas déranger » et ses événements coupés
+ * (`muted` : adresses) sont sur l'une de ces fiches.
+ */
+export async function choicesByEmail(
+  app: string,
+  emails: string[],
+  workflowIds: string[],
+  eventId: string
+): Promise<{ refused: Set<string>; muted: Set<string> }> {
+  const emailsOf = await fichesByEmail(app, emails)
+  const ids = Array.from(emailsOf.keys())
+  const refused = new Set<string>()
+  for (const key of await refusalsOf(ids, workflowIds)) {
     const [recipientId, workflowId] = key.split(':')
-    for (const email of emailsOf.get(recipientId) || []) found.add(`${email}:${workflowId}`)
+    for (const email of emailsOf.get(recipientId) || []) refused.add(`${email}:${workflowId}`)
   }
-  return found
+  const muted = new Set<string>()
+  for (const id of await mutedFiches(ids, eventId)) for (const email of emailsOf.get(id) || []) muted.add(email)
+  return { refused, muted }
+}
+
+/** Fiches réclamées par un compte : elles portent déjà les choix de la personne. */
+async function claimedFiches(recipientIds: string[]): Promise<Set<string>> {
+  const claimed = new Set<string>()
+  for (const ids of lots(Array.from(new Set(recipientIds)))) {
+    const { data, error } = await createServiceClient()
+      .schema('notifications')
+      .from('recipients')
+      .select('id, auth_user_id')
+      .in('id', ids)
+    if (error) throw new Error(`fiches illisibles : ${error.message}`)
+    for (const r of (data as { id: string; auth_user_id: string | null }[] | null) || []) {
+      if (r.auth_user_id) claimed.add(r.id)
+    }
+  }
+  return claimed
+}
+
+/**
+ * Fiches connues par leur seul email (ni membre d'app ni Discord) à la même adresse
+ * qu'un membre désigné autrement. Un refus posé avant que l'app ne donne l'identifiant
+ * du membre vaut toujours. Rien n'est rattaché.
+ */
+export async function emailOnlyToRespect(
+  app: string,
+  members: { recipientId: string; appUserId: string | null; discordId: string | null; email: string | null }[]
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  const address = (m: { email: string | null }) => String(m.email ?? '').trim().toLowerCase()
+  const concerned = members.filter((m) => (m.appUserId || m.discordId) && address(m))
+  if (concerned.length === 0) return out
+
+  const emailsOf = await fichesByEmail(app, concerned.map(address))
+  const known = new Set<string>()
+  for (const ids of lots(Array.from(emailsOf.keys()))) {
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await createServiceClient()
+        .schema('notifications')
+        .from('recipient_identities')
+        .select('recipient_id')
+        .in('recipient_id', ids)
+        .in('kind', ['app', 'discord'])
+        .order('id')
+        .range(from, from + PAGE - 1)
+      if (error) throw new Error(`identités illisibles : ${error.message}`)
+      const rows = (data as { recipient_id: string }[] | null) || []
+      for (const r of rows) known.add(r.recipient_id)
+      if (rows.length < PAGE) break
+    }
+  }
+
+  const claimed = await claimedFiches(concerned.map((m) => m.recipientId))
+  for (const m of concerned) {
+    if (claimed.has(m.recipientId)) continue
+    const ids = Array.from(emailsOf)
+      .filter(([id, emails]) => id !== m.recipientId && !known.has(id) && emails.has(address(m)))
+      .map(([id]) => id)
+    if (ids.length > 0) out.set(m.recipientId, ids)
+  }
+  return out
 }
 
 /**
@@ -85,15 +161,7 @@ export async function fichesToRespect(
   if (concerned.length === 0) return out
   const sb = () => createServiceClient().schema('notifications')
 
-  // Une fiche réclamée porte déjà les choix de la personne.
-  const claimed = new Set<string>()
-  for (const ids of lots(Array.from(new Set(concerned.map((m) => m.recipientId))))) {
-    const { data, error } = await sb().from('recipients').select('id, auth_user_id').in('id', ids)
-    if (error) throw new Error(`fiches illisibles : ${error.message}`)
-    for (const r of (data as { id: string; auth_user_id: string | null }[] | null) || []) {
-      if (r.auth_user_id) claimed.add(r.id)
-    }
-  }
+  const claimed = await claimedFiches(concerned.map((m) => m.recipientId))
 
   const holders: { recipient_id: string; app: string | null; value: string; is_key: boolean }[] = []
   for (const values of lots(Array.from(new Set(concerned.map((m) => String(m.discordId).trim()))))) {

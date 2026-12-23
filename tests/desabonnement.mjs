@@ -109,5 +109,32 @@ ok("écriture en échec : on le dit", (await fetch(lien('f-alice'))).status === 
 await vide()
 await Promise.all([1, 2, 3, 4].map(() => envois({ app_user_id: 'm-91', email: 'm91@exemple.test' })))
 ok('envois simultanés pour un nouveau membre : une seule fiche', new Set((await etat()).workflow_executions.slice(3).map((x) => x.recipient_id)).size === 1)
+console.log('\n# Choix liés à une adresse')
+const adresse = 'z@exemple.test'
+const complet = { app_user_id: 'm-95', email: adresse }
+await vide()
+await envois({ email: adresse })
+let fiche = (await etat()).workflow_executions.at(-1).recipient_id
+await ajouter('user_optouts', { recipient_id: fiche, workflow_id: 'w1' })
+ok("refus posé par email seul : respecté quand l'app donne ensuite un identifiant", (await envois(complet)) === 0 && (await envois(complet)) === 0)
+ok("l'identifiant seul, sans cette adresse, n'est pas concerné", (await envois({ app_user_id: 'm-96', email: 'autre@exemple.test' })) === 1)
+for (const [nom, choix] of [['« ne pas déranger »', 'dnd'], ['événement coupé', 'evenement']]) {
+  await vide()
+  await envois(complet)
+  fiche = (await etat()).workflow_executions.at(-1).recipient_id
+  if (choix === 'dnd') await fetch(`${F}/rest/v1/recipients?id=eq.${fiche}`, { method: 'PATCH', body: JSON.stringify({ dnd_enabled: true }) })
+  else await ajouter('recipient_event_prefs', { recipient_id: fiche, event_id: 'ev1', is_enabled: false })
+  ok(`${nom} : respecté aussi quand l'app ne donne que l'email`, (await envois({ email: adresse })) === 0)
+}
+await vide()
+await envois({ email: adresse })
+fiche = (await etat()).workflow_executions.at(-1).recipient_id
+await ajouter('user_optouts', { recipient_id: fiche, workflow_id: 'w1' })
+ok('le refus posé par email suit la personne qui se relie', (await relier({ app_user_id: 'm-95', email: adresse })) === 303
+  && (await etat()).user_optouts.some((o) => o.recipient_id !== fiche && o.workflow_id === 'w1') && (await envois(complet)) === 0)
+e = await etat()
+const moi = e.recipients.find((x) => x.auth_user_id === CHLOE).id
+await fetch(`${F}/rest/v1/user_optouts?recipient_id=eq.${moi}`, { method: 'DELETE' })
+ok('la personne reliée peut réactiver : ses réglages font foi', (await envois(complet)) === 1)
 console.log(`\n${n - rates}/${n} contrôles réussis`)
 process.exitCode = rates ? 1 : 0
