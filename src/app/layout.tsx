@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
 import { ClubProvider } from "@/lib/contexts/club-context";
+import Script from "next/script";
 import "./globals.css";
 
 // Charte Quatools : Fraunces (titres), Inter (corps/UI), IBM Plex Mono (labels).
@@ -62,6 +63,9 @@ export default function RootLayout({
           <Footer />
         </ClubProvider>
         <Toaster />
+        {/* Volet des outils Quatools : n'apparaît que sur un navigateur qui l'a allumé (planificateur.quatools.fr/outils). */}
+        <Script src="/volet/outils.js" strategy="afterInteractive" />
+        <Script src="/volet/volet-outils.js" data-outil="hub" strategy="afterInteractive" />
       </body>
     </html>
   );
