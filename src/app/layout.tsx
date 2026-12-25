@@ -64,8 +64,8 @@ export default function RootLayout({
         </ClubProvider>
         <Toaster />
         {/* Volet des outils Quatools : n'apparaît que sur un navigateur qui l'a allumé (planificateur.quatools.fr/outils). */}
-        <Script src="/volet/outils.js" strategy="afterInteractive" />
-        <Script src="/volet/volet-outils.js" data-outil="hub" strategy="afterInteractive" />
+        <Script src="/volet/outils.js" strategy="lazyOnload" />
+        <Script src="/volet/volet-outils.js" data-outil="hub" strategy="lazyOnload" />
       </body>
     </html>
   );
