@@ -1,7 +1,19 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { isForeignWrite } from '@/lib/same-origin'
+
+/** Routes d'écriture appelées par les pages du hub avec la session du navigateur. */
+const SESSION_API = /^\/api\/(admin|user|developer|operator)\//
 
 export async function middleware(request: NextRequest) {
+  if (
+    !['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
+    SESSION_API.test(request.nextUrl.pathname) &&
+    isForeignWrite(request)
+  ) {
+    return NextResponse.json({ error: 'Demande refusée : elle ne vient pas du hub.' }, { status: 403 })
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   })

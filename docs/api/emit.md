@@ -57,7 +57,7 @@ Content-Type: application/json
 |---|---|---|
 | `app_user_id` | string | Id du membre côté app (clé d'identité). |
 | `email` | string | Email du membre (indice). |
-| `discord_id` | string | Snowflake Discord du membre (clé d'identité). |
+| `discord_id` | string | Snowflake Discord du membre (adresse de livraison ; clé seulement sans `app_user_id`, dans votre app). |
 | `name` | string | Nom affiché. |
 
 Le hub enregistre ces coordonnées sur une **fiche destinataire canonique**,

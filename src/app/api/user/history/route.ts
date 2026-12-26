@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
   let query = supabase
     .schema('notifications')
     .from('workflow_executions')
-    .select('id, event_slug, status, sent_at, created_at, destination, error_message, rendered_content, channels:channel_id ( type, label )')
+    .select('id, event_slug, status, sent_at, created_at, destination, error_message, rendered_content, channels:channel_id ( type, label, org_id, user_id, config )')
     .eq('recipient_id', (recipient as { id: string }).id)
     .order('created_at', { ascending: false })
     .limit(100)
@@ -55,13 +55,19 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // Envoi sur un compte du membre : l'adresse se lit sur son propre canal.
+  const ownAddress = (e: { channels?: { org_id: string | null; user_id: string; config: Record<string, unknown> } }) =>
+    e.channels && !e.channels.org_id && e.channels.user_id === user.id
+      ? ((e.channels.config?.email || e.channels.config?.discord_user_id) as string | undefined)
+      : undefined
+
   const items = rows.map((e) => ({
     id: e.id,
     event_label: labelBySlug.get(e.event_slug)?.label || e.event_slug,
     event_category: labelBySlug.get(e.event_slug)?.category || null,
     channel_type: e.channels?.type || null,
     channel_label: e.channels?.label || null,
-    destination: (e.destination as string | null) || null,
+    destination: (e.destination as string | null) || ownAddress(e) || null,
     error_message: (e.error_message as string | null) || null,
     rendered_content: (e.rendered_content as Record<string, unknown> | null) || null,
     status: e.status as 'pending' | 'sent' | 'failed',

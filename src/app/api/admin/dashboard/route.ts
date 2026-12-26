@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminAuth } from '@/lib/auth/admin'
 import { createServiceClient } from '@/lib/supabase/server'
+import { forOrgView } from '@/lib/notifications/log-privacy'
 import { resolveOrgApp } from '@/lib/auth/orgs'
 
 // Couleur de pastille par catégorie d'événement (charte Quatools)
@@ -59,13 +60,13 @@ export async function GET(request: NextRequest) {
   const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
   const { data: execs } = await sb
     .from('workflow_executions')
-    .select('id, event_slug, status, created_at, sent_at, destination, error_message, channels:channel_id ( type, label )')
+    .select('id, event_slug, status, created_at, sent_at, destination, error_message, channels:channel_id ( type, label, org_id )')
     .eq('org_id', orgId)
     .gte('created_at', since)
     .order('created_at', { ascending: false })
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rows = (execs as any[]) || []
+  const rows = ((execs as any[]) || []).map((r) => forOrgView(r) as any)
   const sent7d = rows.filter((r) => r.status === 'sent').length
   const failed7d = rows.filter((r) => r.status === 'failed').length
   const total = sent7d + failed7d

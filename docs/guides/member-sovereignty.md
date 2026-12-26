@@ -40,8 +40,10 @@ Cette souveraineté repose sur la couche
 3. **Un canal « membre concerné » ne retombe jamais sur un tiers** : sans
    destinataire explicite, le hub échoue plutôt que de livrer au mauvais
    endroit.
-4. **Rattachement réversible et sans perte** : quand le membre réclame sa fiche,
-   identités, canaux, opt-out et historique sont fusionnés proprement.
+4. **Rattachement confirmé, app par app** : quand le membre réclame sa fiche,
+   l'identité, les refus et l'historique de cette app le rejoignent.
+5. **Adresse choisie, adresse privée** : quand un membre reçoit sur son propre
+   compte, l'organisation voit l'envoi, jamais l'adresse.
 
 ## Le rattachement de compte
 
@@ -49,7 +51,7 @@ Pour passer d'une fiche flottante (créée par les `emit`) à des préférences
 contrôlées, le membre **rattache son compte** :
 
 ```text
-App partenaire → /api/link?token=… → login hub → claimAppIdentity → /preferences
+App partenaire → /api/link?token=… → login hub → confirmation → claimAppIdentity → /preferences
 ```
 
 Détail technique : [Rattachement (/link)](/api/link).

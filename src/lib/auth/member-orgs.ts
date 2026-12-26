@@ -1,5 +1,5 @@
 import { createServiceClient } from '@/lib/supabase/server'
-import { getOrgsByIds, type OrgRef } from '@/lib/auth/orgs'
+import { getOrgsByIds, isOrgAdmin, type OrgRef } from '@/lib/auth/orgs'
 
 export type MemberOrg = OrgRef
 
@@ -57,4 +57,10 @@ export async function getMemberOrgs(authUserId: string): Promise<MemberOrg[]> {
 
   // 3. Noms des orgs (clubs BAAS ∪ orgs hub)
   return getOrgsByIds(orgIds)
+}
+
+/** L'utilisateur est-il admin ou destinataire de cette org ? */
+export async function belongsToOrg(authUserId: string, orgId: string): Promise<boolean> {
+  if (await isOrgAdmin(authUserId, orgId)) return true
+  return (await getMemberOrgs(authUserId)).some((o) => o.club_id === orgId)
 }

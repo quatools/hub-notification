@@ -5,6 +5,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyUnsubToken } from '@/lib/notifications/unsubscribe-token'
+import { refusalTargets } from '@/lib/notifications/refusals'
 import { createServiceClient } from '@/lib/supabase/server'
 
 export const runtime = 'nodejs'
@@ -26,10 +27,11 @@ export async function POST(request: NextRequest) {
   if (!payload) return NextResponse.json({ error: 'Jeton invalide' }, { status: 400 })
 
   const sb = createServiceClient().schema('notifications')
+  const targets = await refusalTargets(payload.r, payload.w).catch(() => [])
   await sb
     .from('user_optouts')
     .update({ reason: body.reason, reason_at: new Date().toISOString() })
-    .eq('recipient_id', payload.r)
+    .in('recipient_id', targets)
     .eq('workflow_id', payload.w)
 
   return NextResponse.json({ ok: true })

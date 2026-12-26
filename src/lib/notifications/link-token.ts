@@ -26,6 +26,9 @@ export interface LinkTokenPayload {
   exp: number // unix seconds
 }
 
+/** Durée de vie maximale admise : au-delà, le jeton est refusé. */
+export const MAX_LINK_TTL_SECONDS = 15 * 60
+
 /**
  * Secrets HMAC acceptés pour une app. On renvoie TOUS les secrets valides
  * (clé env historique ET `signing_secret` en base) : pendant une migration
@@ -85,7 +88,7 @@ export async function verifyLinkToken(token: string): Promise<LinkTokenPayload |
   } catch {
     return null
   }
-  if (!payload.app || !payload.app_user_id) return null
+  if (typeof payload?.app !== 'string' || !payload.app || !payload.app_user_id) return null
 
   const secrets = await appSigningSecrets(payload.app)
   if (secrets.length === 0) return null
@@ -97,6 +100,11 @@ export async function verifyLinkToken(token: string): Promise<LinkTokenPayload |
   })
   if (!ok) return null
 
-  if (!payload.exp || payload.exp * 1000 < Date.now()) return null
-  return payload
+  const remaining = Number(payload.exp) - Date.now() / 1000
+  if (!(remaining > 0)) return null
+  if (remaining > MAX_LINK_TTL_SECONDS) {
+    console.warn(`[link-token] jeton refusé (durée > ${MAX_LINK_TTL_SECONDS} s), app ${payload.app}`)
+    return null
+  }
+  return { ...payload, app_user_id: String(payload.app_user_id) }
 }

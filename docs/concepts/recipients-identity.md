@@ -29,15 +29,16 @@ Les **coordonnées** rattachées à une personne. Chaque identité a un `kind` :
 | `kind` | Exemple de valeur | Clé de fusion ? |
 |---|---|---|
 | `app` | `baas-esport` + `membre-123` | ✅ oui (`is_key = true`) |
-| `discord` | `123456789012345678` | ✅ oui |
+| `discord` | `123456789012345678` | ❌ non — indice propre à l'app qui le fournit |
 | `email` | `jean@example.com` | ❌ non — **indice** |
 | `phone` | `+33…` | ❌ non — indice |
 
 ::: tip L'email est un indice, jamais une clé
 Plusieurs personnes peuvent partager une adresse (famille, alias générique). Le
-hub **n'utilise jamais l'email pour fusionner** deux fiches. Seules les
-identités *clés* (`app:external_id`, `discord`) sont uniques globalement et
-servent à reconnaître une personne. Ce choix évite les fusions abusives.
+hub **n'utilise jamais l'email pour fusionner** deux fiches. Une app fait foi
+pour **ses** identifiants (`app:external_id`), pas pour un compte Discord ou une
+adresse : ces coordonnées servent à livrer ses messages, pas à reconnaître une
+personne connue d'une autre app. Un désabonnement, lui, est toujours respecté.
 :::
 
 ## Comment une fiche naît : la résolution
@@ -48,29 +49,35 @@ servent à reconnaître une personne. Ce choix évite les fusions abusives.
 { "app_user_id": "membre-123", "email": "jean@x.fr", "discord_id": "1234…", "name": "Jean" }
 ```
 
-- s'il existe déjà une personne avec l'identité clé `baas-esport:membre-123`
-  (ou ce `discord_id`), elle est **réutilisée** ;
-- sinon, une **fiche flottante** est créée et les identités y sont attachées
-  (app & Discord en clés, email en indice).
+- s'il existe déjà une personne avec l'identité clé `baas-esport:membre-123`,
+  elle est **réutilisée** ;
+- sans `app_user_id`, le `discord_id` sert de clé, **dans cette app seulement** ;
+- avec un `email` seul, l'adresse sert de clé, **dans cette app seulement** ;
+- sinon, une **fiche flottante** est créée et les identités y sont attachées.
+
+Fournissez toujours un `app_user_id` stable : c'est lui qui relie vos envois aux
+réglages du membre.
 
 Aucun envoi n'a lieu pendant la résolution : on ne fait qu'identifier/rattacher.
 
 ## Le rattachement de compte (account linking)
 
-Quand le membre se connecte au hub depuis votre app, sa fiche flottante est
-**fusionnée** dans son compte hub :
+Quand le membre se connecte au hub depuis votre app, ce que sa fiche flottante
+tient de **votre app** rejoint son compte hub :
 
 ```text
 1. Dans votre app, le membre clique « Gérer mes notifications ».
 2. L'app le redirige vers  /api/link?token=…  (jeton signé HMAC, courte durée).
 3. Le hub vérifie le jeton, exige une session (login si besoin).
-4. claimAppIdentity() : la personne est ancrée à auth.users ; toute fiche
-   flottante portant la même identité clé est fusionnée (merge_recipients).
-5. Redirection vers /preferences — le membre voit et gère ses notifications.
+4. Le membre confirme (écran affiché au premier rattachement seulement).
+5. claimAppIdentity() : la personne est ancrée à auth.users ; l'identité,
+   l'historique et les refus de votre app la rejoignent.
+6. Redirection vers /preferences — le membre voit et gère ses notifications.
 ```
 
-La fusion déplace **sans perte** les identités, canaux, opt-out et historique de
-la fiche absorbée vers la fiche canonique.
+Une fiche connue de plusieurs apps se rattache app par app : le membre passe une
+fois par le lien de chacune. Une identité déjà reliée à un autre compte hub n'est
+jamais reprise.
 
 Voir [Souveraineté du membre](/guides/member-sovereignty) pour l'expérience
 côté membre, et [Rattachement (/link)](/api/link) pour le contrat technique du

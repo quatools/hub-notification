@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getSigningSecret } from '@/lib/signing-secret'
 import { baseUrl } from '@/lib/oauth/base-url'
+import { getAuthenticatedUser } from '@/lib/supabase/api-auth'
 import { createHmac, timingSafeEqual } from 'crypto'
 
 export const dynamic = 'force-dynamic'
@@ -40,7 +41,9 @@ export async function GET(request: NextRequest) {
   const state = request.nextUrl.searchParams.get('state')
   const st = state ? verifyState(state) : null
 
-  if (!code || !st) {
+  // Le retour doit revenir à la personne qui a lancé la demande.
+  const user = await getAuthenticatedUser()
+  if (!code || !st || user?.id !== st.uid) {
     done.searchParams.set('error_code', 'discord_link_failed')
     return NextResponse.redirect(done)
   }

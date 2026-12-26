@@ -6,6 +6,8 @@ import { resolveRoutes, type RouteResult } from '@/lib/notifications/routing'
 import { renderTemplate } from '@/lib/notifications/templates'
 import { getSenderIdentity } from '@/lib/notifications/sender'
 import { resolveRecipient } from '@/lib/notifications/recipients'
+import { choicesByEmail, emailOnlyToRespect, fichesToRespect, movedTo, mutedFiches, refusalsOf } from '@/lib/notifications/refusals'
+import { PERSONAL_ERROR } from '@/lib/notifications/log-privacy'
 import { mintUnsubToken } from '@/lib/notifications/unsubscribe-token'
 import { getDispatcher } from '@/lib/dispatchers'
 import { baseUrl } from '@/lib/oauth/base-url'
@@ -200,6 +202,10 @@ export async function POST(request: NextRequest) {
     userId: string
     dispatchConfig: Record<string, unknown>
     isMember: boolean
+    /** Destinataire connu par son seul email : le refus suit l'adresse. */
+    onlyEmail?: string
+    /** Livré sur un compte choisi par le membre : adresse jamais montrée à l'app. */
+    isPersonal?: boolean
     skipReason?: string
   }
 
@@ -238,6 +244,7 @@ export async function POST(request: NextRequest) {
                 userId: m.appUserId || m.recipientId,
                 dispatchConfig: pcConfig,
                 isMember: true,
+                isPersonal: true,
                 skipReason:
                   pc.type === 'email' && !pcConfig.email ? 'Canal perso email sans adresse' : undefined,
               })
@@ -261,6 +268,7 @@ export async function POST(request: NextRequest) {
             userId: m.appUserId || m.recipientId,
             dispatchConfig,
             isMember: true,
+            onlyEmail: m.appUserId || m.discordId ? undefined : m.email?.trim().toLowerCase(),
             skipReason,
           })
         }
@@ -296,20 +304,33 @@ export async function POST(request: NextRequest) {
   const memberRecipientIds = Array.from(
     new Set(jobs.filter((j) => j.isMember && j.recipientId).map((j) => j.recipientId as string))
   )
-  let optoutSet = new Set<string>() // `${recipientId}:${workflowId}`
-  if (memberRecipientIds.length > 0) {
-    const { data: optouts } = await supabase
-      .schema('notifications')
-      .from('user_optouts')
-      .select('recipient_id, workflow_id')
-      .in('recipient_id', memberRecipientIds)
-    if (optouts) {
-      optoutSet = new Set(
-        (optouts as { recipient_id: string; workflow_id: string }[]).map(
-          (o) => `${o.recipient_id}:${o.workflow_id}`
-        )
-      )
+  const workflowIds = Array.from(new Set(routes.map((r) => r.workflow_id)))
+  const onlyEmails = jobs.map((j) => j.onlyEmail).filter((e): e is string => !!e)
+  let optoutSet: Set<string> // `${recipientId}:${workflowId}` ou `${email}:${workflowId}`
+  let muted: Set<string> // fiches, ou adresses
+  /** Autres fiches dont les refus valent pour ce membre (anciennes, ou déplacées). */
+  const alsoOf = new Map<string, string[]>()
+  try {
+    const older = await fichesToRespect(auth.app!, members)
+    for (const [id, more] of await emailOnlyToRespect(auth.app!, members)) {
+      older.set(id, [...(older.get(id) || []), ...more])
     }
+    const ids = Array.from(new Set([...memberRecipientIds, ...Array.from(older.values()).flat()]))
+    optoutSet = await refusalsOf(ids, workflowIds)
+    muted = await mutedFiches(ids, notifEvent.id)
+    // Lu APRÈS les refus : un rattachement en cours a pu les déplacer entre-temps.
+    const moved = await movedTo(auth.app!, memberRecipientIds)
+    const targets = Array.from(moved.values()).flat()
+    for (const k of await refusalsOf(targets, workflowIds)) optoutSet.add(k)
+    for (const k of await mutedFiches(targets, notifEvent.id)) muted.add(k)
+    const byEmail = await choicesByEmail(auth.app!, onlyEmails, workflowIds, notifEvent.id)
+    for (const k of byEmail.refused) optoutSet.add(k)
+    for (const k of byEmail.muted) muted.add(k)
+    for (const id of memberRecipientIds) alsoOf.set(id, [...(older.get(id) || []), ...(moved.get(id) || [])])
+  } catch (e) {
+    // Sans la liste des refus, on n'envoie rien.
+    console.error('[emit]', e)
+    return NextResponse.json({ error: 'Désabonnements illisibles, aucun envoi. Réessayez.' }, { status: 503 })
   }
 
   // 8. Créer les exécutions (rapide) PUIS répondre, et dispatcher en arrière-plan.
@@ -324,14 +345,23 @@ export async function POST(request: NextRequest) {
     const { route } = job
 
     // Refus du membre → on n'envoie pas (et on ne crée pas d'exécution).
-    if (job.isMember && job.recipientId && optoutSet.has(`${job.recipientId}:${route.workflow_id}`)) {
+    if (
+      job.isMember &&
+      ((job.recipientId &&
+        [job.recipientId, ...(alsoOf.get(job.recipientId) || [])].some(
+          (id) => muted.has(id) || optoutSet.has(`${id}:${route.workflow_id}`)
+        )) ||
+        (job.onlyEmail && (muted.has(job.onlyEmail) || optoutSet.has(`${job.onlyEmail}:${route.workflow_id}`))))
+    ) {
       continue
     }
 
     // Adresse de livraison résolue (pour l'historique membre : « envoyé à … »).
-    // Webhook = salon d'org → pas de compte perso.
+    // Webhook = salon d'org → pas de compte perso. Compte choisi par le membre :
+    // l'adresse n'est pas inscrite, le membre la retrouve via son canal.
     let destination: string | null = null
-    if (route.channel_type === 'email') destination = (job.dispatchConfig.email as string) || null
+    if (job.isPersonal) destination = null
+    else if (route.channel_type === 'email') destination = (job.dispatchConfig.email as string) || null
     else if (route.channel_type === 'discord_dm') destination = (job.dispatchConfig.discord_user_id as string) || null
 
     // Contenu rendu (pour l'aperçu « message exact reçu » dans l'historique).
@@ -416,7 +446,7 @@ export async function POST(request: NextRequest) {
       await execs()
         .update({
           status: result.success ? 'sent' : 'failed',
-          error_message: result.error || null,
+          error_message: result.error ? (job.isPersonal ? PERSONAL_ERROR : result.error) : null,
           sent_at: result.success ? new Date().toISOString() : null,
           attempts: 1,
         })
@@ -425,7 +455,9 @@ export async function POST(request: NextRequest) {
       await execs()
         .update({
           status: 'failed',
-          error_message: e instanceof Error ? e.message : 'Erreur dispatch inconnue',
+          error_message: job.isPersonal
+            ? PERSONAL_ERROR
+            : e instanceof Error ? e.message : 'Erreur dispatch inconnue',
           attempts: 1,
         })
         .eq('id', executionId)

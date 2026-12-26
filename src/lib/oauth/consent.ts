@@ -66,7 +66,7 @@ export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 }
 
-const STYLE = `body{font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#1f2937;background:#f9fafb;line-height:1.5}
+export const STYLE = `body{font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#1f2937;background:#f9fafb;line-height:1.5}
 .card{border:1px solid #e5e7eb;border-radius:12px;padding:1.5rem;background:#fff}h1{font-size:1.25rem;margin-top:0}
 dt{color:#6b7280;font-size:.875rem}dd{margin:0 0 .75rem;font-weight:600;overflow-wrap:anywhere}
 .note{background:#fef3c7;border-radius:8px;padding:.75rem;font-size:.9rem}

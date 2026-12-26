@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyUnsubToken } from '@/lib/notifications/unsubscribe-token'
+import { refusalTargets } from '@/lib/notifications/refusals'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getOrgsByIds } from '@/lib/auth/orgs'
 import { baseUrl } from '@/lib/oauth/base-url'
@@ -26,27 +27,40 @@ function esc(s: string): string {
 
 interface OptoutInfo {
   ok: boolean
+  /** Échec : message pour la personne, et code HTTP. */
+  message?: string
+  status?: number
   eventLabel?: string
   orgName?: string
   brandColor?: string
 }
 
+const INVALID = { ok: false, status: 400, message: 'Ce lien de désabonnement est invalide.' }
+const GONE = {
+  ok: false,
+  status: 410,
+  message: "Le désabonnement n'a pas marché : ce lien est trop ancien. Utilisez le lien du dernier e-mail reçu.",
+}
+const FAILED = { ok: false, status: 500, message: "Le désabonnement n'a pas marché. Réessayez dans un instant." }
+
 async function applyOptout(token: string): Promise<OptoutInfo> {
   const payload = verifyUnsubToken(token)
-  if (!payload) return { ok: false }
+  if (!payload) return INVALID
 
   const sb = createServiceClient().schema('notifications')
 
+  // La fiche du lien a pu être rattachée depuis : le refus suit la personne.
   // Idempotent (clé recipient_id + workflow_id) — ne pas écraser une raison déjà donnée.
-  const { data: existing } = await sb
-    .from('user_optouts')
-    .select('id')
-    .eq('recipient_id', payload.r)
-    .eq('workflow_id', payload.w)
-    .maybeSingle()
-  if (!existing) {
-    const { error } = await sb.from('user_optouts').insert({ recipient_id: payload.r, workflow_id: payload.w })
-    if (error && (error as { code?: string }).code !== '23505') return { ok: false }
+  try {
+    const targets = await refusalTargets(payload.r, payload.w)
+    if (targets.length === 0) return GONE
+    for (const recipient_id of targets) {
+      const { error } = await sb.from('user_optouts').insert({ recipient_id, workflow_id: payload.w })
+      if (error && (error as { code?: string }).code !== '23505') throw new Error(error.message)
+    }
+  } catch (e) {
+    console.error('[unsubscribe]', e)
+    return FAILED
   }
 
   // Workflow → libellé de l'événement + org concernée.
@@ -213,7 +227,7 @@ export async function POST(request: NextRequest) {
   const token = request.nextUrl.searchParams.get('token')
   if (!token) return new NextResponse('Bad Request', { status: 400 })
   const res = await applyOptout(token)
-  return new NextResponse(res.ok ? 'OK' : 'Invalid token', { status: res.ok ? 200 : 400 })
+  return new NextResponse(res.ok ? 'OK' : res.message, { status: res.ok ? 200 : res.status })
 }
 
 export async function GET(request: NextRequest) {
@@ -222,7 +236,7 @@ export async function GET(request: NextRequest) {
   if (!token) return errorPage(base, 'Ce lien de désabonnement est incomplet.', 400)
 
   const res = await applyOptout(token)
-  if (!res.ok) return errorPage(base, 'Ce lien de désabonnement est invalide ou a expiré.', 400)
+  if (!res.ok) return errorPage(base, res.message!, res.status!)
 
   return confirmPage(base, token, res)
 }

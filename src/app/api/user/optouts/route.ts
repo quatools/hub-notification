@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAuthenticatedUser } from '@/lib/supabase/api-auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { resolveRecipient } from '@/lib/notifications/recipients'
+import { belongsToOrg } from '@/lib/auth/member-orgs'
 
 // GET /api/user/optouts?org_id=xxx
 export async function GET(request: NextRequest) {
@@ -13,6 +14,10 @@ export async function GET(request: NextRequest) {
   const orgId = request.nextUrl.searchParams.get('org_id')
   if (!orgId) {
     return NextResponse.json({ error: 'org_id requis' }, { status: 400 })
+  }
+
+  if (!(await belongsToOrg(user.id, orgId))) {
+    return NextResponse.json({ error: 'Non autorisé' }, { status: 403 })
   }
 
   const supabase = createServiceClient()
@@ -110,12 +115,12 @@ export async function PUT(request: NextRequest) {
   const { data: workflow } = await supabase
     .schema('notifications')
     .from('workflows')
-    .select('id')
+    .select('id, org_id')
     .eq('id', body.workflow_id)
     .eq('is_active', true)
     .single()
 
-  if (!workflow) {
+  if (!workflow || !(await belongsToOrg(user.id, workflow.org_id))) {
     return NextResponse.json({ error: 'Workflow introuvable' }, { status: 404 })
   }
 
